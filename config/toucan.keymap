@@ -1,15 +1,18 @@
 #include <behaviors.dtsi>
+#include <behaviors/num_word.dtsi>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/bt.h>
 #include <dt-bindings/zmk/outputs.h>
+#include <dt-bindings/zmk/pointing.h>
 
-/* Layer definitions */
-#define BASE 0
-#define NAV  1
-#define SYM  2
-#define SYS  3
+/* Layer definitions (0-3 match Equals 48; 4 preserves Toucan 2 trackpad auto-mouse layer) */
+#define MAIN   0
+#define LOWER  1
+#define RAISE  2
+#define ADJUST 3
+#define MOUSE  4
 
-/* Toucan 2 Key Position Index Map (42 physical keys; outer pinkies disabled)
+/* Toucan 2 Key Position Index Map (42 physical keys; outer pinkies disabled with &none)
  *
  *  [ 0]   1   2   3   4   5   |   6   7   8   9  10  [11]
  *  [12]  13  14  15  16  17   |  18  19  20  21  22  [23]
@@ -21,149 +24,507 @@
 #define THUMBS_L 36 37 38
 #define THUMBS_R 39 40 41
 
+/* Num Word: stay active on RAISE numbers, math/edit keys, and shifted top-row symbols */
+&num_word {
+    continue-list = <BACKSPACE DELETE DOT COMMA PLUS MINUS STAR FSLH EQUAL
+                     EXCL AT HASH DLLR PRCNT CARET AMPS ASTRK LPAR RPAR>;
+};
+
+/* Caps Word: match QMK CAPS_WORD behavior (keep active on '-' and '_') */
+&caps_word {
+    continue-list = <UNDERSCORE MINUS BACKSPACE DELETE>;
+};
+
 / {
+    conditional_layers {
+        compatible = "zmk,conditional-layers";
+        tri_layer {
+            if-layers = <LOWER RAISE>;
+            then-layer = <ADJUST>;
+        };
+    };
+
     macros {
-        /* Example multi-letter Leader macros — duplicate and customize for your geology/coding terms */
-        macro_deg: macro_deg {
+        /* Custom Action Macros (M_COMP, M_PASS) */
+        m_comp: m_comp {
             compatible = "zmk,behavior-macro";
             #binding-cells = <0>;
             wait-ms = <10>;
             tap-ms = <10>;
-            bindings = <&macro_tap &kp D &kp E &kp G &kp R &kp E &kp E &kp S>;
+            bindings = <&macro_tap
+                &kp Q &kp M &kp K &kp SPACE
+                &kp C &kp O &kp M &kp P &kp I &kp L &kp E &kp SPACE
+                &kp MINUS &kp K &kp B &kp SPACE
+                &kp B &kp O &kp A &kp R &kp D &kp S &kp O &kp U &kp R &kp C &kp E &kp FSLH
+                &kp E &kp Q &kp U &kp A &kp L &kp S &kp FSLH
+                &kp N4 &kp N8 &kp SPACE
+                &kp MINUS &kp K &kp M &kp SPACE
+                &kp Z &kp A &kp C &kp H &kp S>;
         };
 
-        macro_elv: macro_elv {
+        m_pass: m_pass {
             compatible = "zmk,behavior-macro";
             #binding-cells = <0>;
             wait-ms = <10>;
             tap-ms = <10>;
-            bindings = <&macro_tap &kp E &kp L &kp E &kp V &kp A &kp T &kp I &kp O &kp N>;
+            bindings = <&macro_tap
+                &kp N6 &kp EXCL &kp N4 &kp HASH
+                &kp LS(S) &kp E &kp R &kp Y &kp N
+                &kp LS(M) &kp O &kp L &kp L &kp Y
+                &kp N1 &kp N0 &kp N1 &kp N4 &kp N2 &kp N5>;
+        };
+
+        /* Leader Sequence Macros */
+        macro_dg: macro_dg {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings
+                = <&macro_press &kp LALT>
+                , <&macro_tap &kp KP_N0 &kp KP_N1 &kp KP_N7 &kp KP_N6>
+                , <&macro_release &kp LALT>;
+        };
+
+        macro_ig: macro_ig {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp I &kp N &kp N &kp E &kp R &kp SPACE &kp G &kp O &kp R &kp G &kp E>;
+        };
+
+        macro_bh: macro_bh {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp B &kp E &kp D &kp R &kp O &kp C &kp K &kp SPACE &kp H &kp O &kp L &kp L &kp O &kp W>;
+        };
+
+        macro_ch: macro_ch {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp C &kp O &kp N &kp V &kp E &kp R &kp G &kp E &kp N &kp T &kp SPACE &kp H &kp E &kp A &kp D &kp W &kp A &kp L &kp L>;
+        };
+
+        macro_df: macro_df {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp D &kp E &kp B &kp R &kp I &kp S &kp SPACE &kp F &kp L &kp O &kp W>;
+        };
+
+        macro_hs: macro_hs {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp H &kp E &kp A &kp D &kp S &kp C &kp A &kp R &kp P>;
+        };
+
+        macro_ss: macro_ss {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp S &kp L &kp O &kp P &kp E &kp SPACE &kp S &kp T &kp A &kp B &kp I &kp L &kp I &kp T &kp Y>;
+        };
+
+        macro_us: macro_us {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp U &kp N &kp S &kp T &kp A &kp B &kp L &kp E &kp SPACE &kp S &kp L &kp O &kp P &kp E &kp S>;
+        };
+
+        macro_gt: macro_gt {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp G &kp L &kp A &kp C &kp I &kp A &kp L &kp SPACE &kp T &kp I &kp L &kp L>;
+        };
+
+        macro_go: macro_go {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp G &kp L &kp A &kp C &kp I &kp A &kp L &kp SPACE &kp O &kp U &kp T &kp W &kp A &kp S &kp H>;
+        };
+
+        macro_idn: macro_idn {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap
+                &kp LS(I) &kp SPACE &kp D &kp I &kp D &kp SPACE &kp N &kp O &kp T &kp SPACE
+                &kp O &kp B &kp S &kp E &kp R &kp V &kp E &kp SPACE &kp R &kp E &kp M &kp O &kp T &kp E &kp SPACE
+                &kp E &kp V &kp I &kp D &kp E &kp N &kp C &kp E &kp SPACE &kp O &kp F &kp SPACE
+                &kp R &kp U &kp L &kp E &kp MINUS &kp I &kp D &kp E &kp N &kp T &kp I &kp F &kp I &kp E &kp D &kp SPACE
+                &kp L &kp A &kp N &kp D &kp F &kp O &kp R &kp M &kp S>;
+        };
+
+        macro_igs: macro_igs {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp I &kp N &kp N &kp E &kp R &kp SPACE &kp G &kp O &kp R &kp G &kp E &kp S>;
+        };
+
+        macro_bhs: macro_bhs {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp B &kp E &kp D &kp R &kp O &kp C &kp K &kp SPACE &kp H &kp O &kp L &kp L &kp O &kp W &kp S>;
+        };
+
+        macro_ril: macro_ril {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp R &kp U &kp L &kp E &kp MINUS &kp I &kp D &kp E &kp N &kp T &kp I &kp F &kp I &kp E &kp D &kp SPACE &kp L &kp A &kp N &kp D &kp F &kp O &kp R &kp M>;
+        };
+
+        macro_toe: macro_toe {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp T &kp O &kp E &kp SPACE &kp O &kp F &kp SPACE &kp A &kp SPACE &kp D &kp E &kp E &kp P &kp MINUS &kp S &kp E &kp A &kp T &kp E &kp D &kp SPACE &kp L &kp A &kp N &kp D &kp S &kp L &kp I &kp D &kp E>;
+        };
+
+        macro_pus: macro_pus {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp P &kp O &kp T &kp E &kp N &kp T &kp I &kp A &kp L &kp L &kp Y &kp SPACE &kp U &kp N &kp S &kp T &kp A &kp B &kp L &kp E &kp SPACE &kp S &kp L &kp O &kp P &kp E &kp S>;
+        };
+
+        macro_gld: macro_gld {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp G &kp L &kp A &kp C &kp I &kp O &kp L &kp A &kp C &kp U &kp S &kp T &kp R &kp I &kp N &kp E &kp SPACE &kp D &kp E &kp P &kp O &kp S &kp I &kp T &kp S>;
+        };
+
+        macro_dsl: macro_dsl {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp D &kp E &kp E &kp P &kp MINUS &kp S &kp E &kp A &kp T &kp E &kp D &kp SPACE &kp L &kp A &kp N &kp D &kp S &kp L &kp I &kp D &kp E>;
+        };
+
+        macro_gwra: macro_gwra {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp G &kp R &kp O &kp U &kp N &kp D &kp W &kp A &kp T &kp E &kp R &kp SPACE &kp R &kp E &kp C &kp H &kp A &kp R &kp G &kp E &kp SPACE &kp A &kp R &kp E &kp A>;
+        };
+
+        macro_rils: macro_rils {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp R &kp U &kp L &kp E &kp MINUS &kp I &kp D &kp E &kp N &kp T &kp I &kp F &kp I &kp E &kp D &kp SPACE &kp L &kp A &kp N &kp D &kp F &kp O &kp R &kp M &kp S>;
+        };
+
+        macro_egra: macro_egra {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap
+                &kp LS(E) &kp N &kp G &kp I &kp N &kp E &kp E &kp R &kp I &kp N &kp G &kp SPACE
+                &kp LS(G) &kp E &kp O &kp L &kp O &kp G &kp I &kp C &kp SPACE
+                &kp LS(R) &kp I &kp S &kp K &kp SPACE
+                &kp LS(A) &kp S &kp S &kp E &kp S &kp S &kp M &kp E &kp N &kp T>;
+        };
+
+        macro_fpbm: macro_fpbm {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap
+                &kp LS(F) &kp O &kp R &kp E &kp S &kp T &kp SPACE
+                &kp LS(P) &kp R &kp A &kp C &kp T &kp I &kp C &kp E &kp S &kp SPACE
+                &kp LS(B) &kp O &kp A &kp R &kp D &kp SPACE
+                &kp LS(M) &kp A &kp N &kp U &kp A &kp L>;
+        };
+
+        macro_abc: macro_abc {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap
+                &kp T &kp H &kp I &kp S &kp SPACE
+                &kp I &kp S &kp SPACE
+                &kp T &kp H &kp E &kp SPACE
+                &kp S &kp T &kp A &kp R &kp T &kp SPACE
+                &kp O &kp F &kp SPACE
+                &kp T &kp H &kp E &kp SPACE
+                &kp A &kp L &kp P &kp H &kp A &kp B &kp E &kp T>;
+        };
+
+        macro_art: macro_art {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            wait-ms = <10>;
+            tap-ms = <10>;
+            bindings = <&macro_tap &kp A &kp R &kp T &kp SPACE &kp I &kp S &kp SPACE &kp F &kp O &kp R &kp SPACE &kp F &kp A &kp R &kp T &kp S>;
         };
     };
 
     behaviors {
-        /* Left-hand Home Row Mods: 175ms, Permissive Hold ("balanced"), Chordal Hold (right-hand triggers) */
-        hml: homerow_mods_left {
+        /* Left-hand Home Row Mods (Chordal Hold: right-hand triggers) */
+        hml_f: homerow_mods_left_index {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "balanced";
-            tapping-term-ms = <175>;
+            tapping-term-ms = <160>;
             quick-tap-ms = <175>;
             hold-trigger-key-positions = <KEYS_R THUMBS_R>;
             hold-trigger-on-release;
             bindings = <&kp>, <&kp>;
         };
 
-        /* Right-hand Home Row Mods: 175ms, Permissive Hold ("balanced"), Chordal Hold (left-hand triggers) */
-        hmr: homerow_mods_right {
+        hml_d: homerow_mods_left_middle {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <220>;
+            quick-tap-ms = <175>;
+            hold-trigger-key-positions = <KEYS_R THUMBS_R>;
+            hold-trigger-on-release;
+            bindings = <&kp>, <&kp>;
+        };
+
+        hml_as: homerow_mods_left_outer {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <280>;
+            quick-tap-ms = <175>;
+            hold-trigger-key-positions = <KEYS_R THUMBS_R>;
+            hold-trigger-on-release;
+            bindings = <&kp>, <&kp>;
+        };
+
+        /* Right-hand Home Row Mods (Chordal Hold: left-hand triggers) */
+        hmr_j: homerow_mods_right_index {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
             flavor = "balanced";
-            tapping-term-ms = <175>;
+            tapping-term-ms = <160>;
             quick-tap-ms = <175>;
             hold-trigger-key-positions = <KEYS_L THUMBS_L>;
             hold-trigger-on-release;
             bindings = <&kp>, <&kp>;
         };
 
-        /* Multi-letter Leader Key (urob/zmk-leader-key module)
-         * Note: urob's module stays active until a sequence matches or an invalid key is pressed,
-         * so you never get cut off mid-word on longer geology sequences. */
+        hmr_k: homerow_mods_right_middle {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <220>;
+            quick-tap-ms = <175>;
+            hold-trigger-key-positions = <KEYS_L THUMBS_L>;
+            hold-trigger-on-release;
+            bindings = <&kp>, <&kp>;
+        };
+
+        hmr_l: homerow_mods_right_ring {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <280>;
+            quick-tap-ms = <175>;
+            hold-trigger-key-positions = <KEYS_L THUMBS_L>;
+            hold-trigger-on-release;
+            bindings = <&kp>, <&kp>;
+        };
+
+        /* Right Thumb Space / Raise Layer-Tap (200ms, Chordal Hold unrestricted) */
+        spc_rse: space_raise_layer_tap {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <200>;
+            quick-tap-ms = <175>;
+            bindings = <&mo>, <&kp>;
+        };
+
+        /* General Tap-Hold (TH(Y), TH(1)..TH(0)): 175ms TAPPING_TERM */
+        th: tap_hold_default {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <175>;
+            quick-tap-ms = <175>;
+            bindings = <&kp>, <&kp>;
+        };
+
+        /* Pinky Tap-Hold (TH(P), TH(QUOT)): 280ms */
+        th_p: tap_hold_pinky {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <280>;
+            quick-tap-ms = <175>;
+            bindings = <&kp>, <&kp>;
+        };
+
+        /* Multi-letter Leader Key (urob/zmk-leader-key v0.3)
+         * Note: v0.3 has no timeout and matches immediately on completion, so the 3 singular
+         * triggers with plural extensions (IG/IGS, BH/BHS, RIL/RILS) terminate with SPACE. */
         leader: leader {
             compatible = "zmk,behavior-leader-key";
             #binding-cells = <0>;
             ignore-keys = <LSHFT RSHFT>;
 
-            seq_deg {
-                sequence = <D E G>;
-                bindings = <&macro_deg>;
-            };
-
-            seq_elv {
-                sequence = <E L V>;
-                bindings = <&macro_elv>;
-            };
-
-            seq_boot {
-                sequence = <B O O T>;
-                bindings = <&bootloader>;
-            };
+            seq_eq   { sequence = <E Q>;       bindings = <&kp EQUAL>; };
+            seq_dg   { sequence = <D G>;       bindings = <&macro_dg>; };
+            seq_ob   { sequence = <O B>;       bindings = <&kp LBKT>; };
+            seq_cb   { sequence = <C B>;       bindings = <&kp RBKT>; };
+            seq_os   { sequence = <O S>;       bindings = <&kp LBRC>; };
+            seq_cs   { sequence = <C S>;       bindings = <&kp RBRC>; };
+            seq_ig   { sequence = <I G SPACE>; bindings = <&macro_ig>; };
+            seq_bh   { sequence = <B H SPACE>; bindings = <&macro_bh>; };
+            seq_ch   { sequence = <C H>;       bindings = <&macro_ch>; };
+            seq_df   { sequence = <D F>;       bindings = <&macro_df>; };
+            seq_hs   { sequence = <H S>;       bindings = <&macro_hs>; };
+            seq_ss   { sequence = <S S>;       bindings = <&macro_ss>; };
+            seq_us   { sequence = <U S>;       bindings = <&macro_us>; };
+            seq_gt   { sequence = <G T>;       bindings = <&macro_gt>; };
+            seq_go   { sequence = <G O>;       bindings = <&macro_go>; };
+            seq_idn  { sequence = <I D N>;     bindings = <&macro_idn>; };
+            seq_igs  { sequence = <I G S>;     bindings = <&macro_igs>; };
+            seq_bhs  { sequence = <B H S>;     bindings = <&macro_bhs>; };
+            seq_ril  { sequence = <R I L SPACE>; bindings = <&macro_ril>; };
+            seq_toe  { sequence = <T O E>;     bindings = <&macro_toe>; };
+            seq_pus  { sequence = <P U S>;     bindings = <&macro_pus>; };
+            seq_gld  { sequence = <G L D>;     bindings = <&macro_gld>; };
+            seq_dsl  { sequence = <D S L>;     bindings = <&macro_dsl>; };
+            seq_gwra { sequence = <G W R A>;   bindings = <&macro_gwra>; };
+            seq_rils { sequence = <R I L S>;   bindings = <&macro_rils>; };
+            seq_egra { sequence = <E G R A>;   bindings = <&macro_egra>; };
+            seq_fpbm { sequence = <F P B M>;   bindings = <&macro_fpbm>; };
+            seq_abc  { sequence = <A B C>;     bindings = <&macro_abc>; };
+            seq_art  { sequence = <A R T>;     bindings = <&macro_art>; };
         };
     };
 
     combos {
         compatible = "zmk,combos";
 
-        /* Perimeter Alpha Combos (30ms window) */
-        combo_esc {
-            timeout-ms = <30>;
-            key-positions = <1 2>; /* Q + W */
-            bindings = <&kp ESC>;
-        };
-
+        /* Matches QMK COMBO_TERM = 35ms on _MAIN */
         combo_tab {
-            timeout-ms = <30>;
-            key-positions = <25 26>; /* Z + X */
+            timeout-ms = <35>;
+            key-positions = <1 2>; /* Q + W */
+            layers = <MAIN>;
             bindings = <&kp TAB>;
         };
 
         combo_bspc {
-            timeout-ms = <30>;
+            timeout-ms = <35>;
             key-positions = <9 10>; /* O + P */
+            layers = <MAIN>;
             bindings = <&kp BSPC>;
         };
 
-        combo_del {
-            timeout-ms = <30>;
-            key-positions = <33 34>; /* . + / */
-            bindings = <&kp DEL>;
+        combo_selwbak {
+            timeout-ms = <35>;
+            key-positions = <14 15>; /* S + D */
+            layers = <MAIN>;
+            bindings = <&kp LC(LS(LEFT))>;
+        };
+
+        combo_selword {
+            timeout-ms = <35>;
+            key-positions = <15 16>; /* D + F */
+            layers = <MAIN>;
+            bindings = <&kp LC(LS(RIGHT))>;
+        };
+
+        combo_ent {
+            timeout-ms = <35>;
+            key-positions = <21 22>; /* L + ' */
+            layers = <MAIN>;
+            bindings = <&kp RET>;
         };
     };
 
     keymap {
         compatible = "zmk,keymap";
 
-        /* Layer 0: Base 36-Key QWERTY with GACS Home Row Mods */
-        default_layer {
-            display-name = "Base";
+        /* Layer 0: _MAIN (36-key Equals 48 layout; outer pinky cols 0,11,12,23,24,35 = &none) */
+        main_layer {
+            display-name = "MAIN";
             bindings = <
-&none  &kp Q         &kp W         &kp E          &kp R          &kp T          &kp Y        &kp U          &kp I          &kp O         &kp P            &none
-&none  &hml LGUI A   &hml LALT S   &hml LCTRL D   &hml LSHFT F   &kp G          &kp H        &hmr RSHFT J   &hmr RCTRL K   &hmr RALT L   &hmr RGUI SEMI   &none
-&none  &kp Z         &kp X         &kp C          &kp V          &kp B          &kp N        &kp M          &kp COMMA      &kp DOT       &kp FSLH         &none
-                                   &leader        &lt NAV SPACE  &lt SYM TAB    &lt SYM RET  &lt NAV BSPC   &mo SYS
+&none  &kp Q          &kp W          &kp E          &kp R          &kp T        &th X Y            &kp U          &kp I          &kp O          &th_p MINUS P  &none
+&none  &hml_as LGUI A &hml_as LALT S &hml_d LCTRL D &hml_f LSHFT F &kp G        &kp H              &hmr_j RSHFT J &hmr_k RCTRL K &hmr_l RALT L  &th_p SEMI SQT &none
+&none  &kp Z          &kp X          &kp C          &kp V          &kp B        &kp N              &kp M          &kp COMMA      &kp DOT        &kp FSLH       &none
+                                     &mo LOWER      &kp LALT       &kp LCTRL    &leader            &spc_rse RAISE SPACE  &caps_word
             >;
         };
 
-        /* Layer 1: Navigation & Editing */
-        nav_layer {
-            display-name = "Nav";
+        /* Layer 1: _LOWER (Navigation, Undo, System Shortcuts) */
+        lower_layer {
+            display-name = "LOWER";
             bindings = <
-&none  &kp ESC    &kp PG_UP  &kp UP     &kp PG_DN  &kp HOME     &kp C_VOL_UP  &kp HOME   &kp UP     &kp END    &kp BSPC   &none
-&none  &kp LGUI   &kp LEFT   &kp DOWN   &kp RIGHT  &kp END      &kp C_VOL_DN  &kp LEFT   &kp DOWN   &kp RIGHT  &kp SQT    &none
-&none  &kp LC(Z)  &kp LC(X)  &kp LC(C)  &kp LC(V)  &kp INS      &kp C_MUTE    &kp PG_DN  &kp PG_UP  &kp CAPS   &kp DEL    &none
-                             &trans     &trans     &trans       &trans        &trans     &trans
+&none  &kp ESC    &trans  &trans  &trans  &trans    &trans    &trans    &trans     &trans  &trans  &none
+&none  &kp DEL    &trans  &trans  &trans  &trans    &trans    &trans    &trans     &trans  &trans  &none
+&none  &kp LC(Z)  &trans  &trans  &trans  &trans    &trans    &kp UP    &trans     &trans  &trans  &none
+                          &kp LGUI  &kp LC(LA(DEL))  &trans    &kp LEFT  &kp DOWN  &kp RIGHT
             >;
         };
 
-        /* Layer 2: Numbers & Programming Symbols */
-        sym_layer {
-            display-name = "Sym";
+        /* Layer 2: _RAISE (Numbers, Shifted Top-Row Symbols, Numpad) */
+        raise_layer {
+            display-name = "RAISE";
             bindings = <
-&none  &kp EXCL   &kp AT     &kp HASH   &kp DLLR   &kp PRCNT    &kp CARET  &kp AMPS   &kp ASTRK  &kp LPAR   &kp RPAR   &none
-&none  &kp N1     &kp N2     &kp N3     &kp N4     &kp N5       &kp N6     &kp N7     &kp N8     &kp N9     &kp N0     &none
-&none  &kp GRAVE  &kp TILDE  &kp LBKT   &kp RBKT   &kp BSLH     &kp MINUS  &kp EQUAL  &kp LBRC   &kp RBRC   &kp PIPE   &none
-                             &trans     &trans     &trans       &trans     &trans     &trans
+&none  &th EXCL N1  &th AT N2  &th HASH N3  &th DLLR N4  &th PRCNT N5    &th CARET N6  &th AMPS N7  &th ASTRK N8  &th LPAR N9  &th RPAR N0  &none
+&none  &trans       &trans     &trans       &trans       &trans          &trans        &kp N4       &kp N5        &kp N6       &kp EQUAL    &none
+&none  &trans       &trans     &trans       &trans       &trans          &trans        &kp N1       &kp N2        &kp N3       &kp MINUS    &none
+                               &trans       &trans       &trans          &trans        &kp N0       &kp DOT
             >;
         };
 
-        /* Layer 3: System, Bluetooth Profiles & Bootloader */
-        sys_layer {
-            display-name = "Sys";
+        /* Layer 3: _ADJUST (Tri-Layer LOWER + RAISE; Macros, Num Word, BLE/Studio/Bootloader) */
+        adjust_layer {
+            display-name = "ADJUST";
             bindings = <
-&none  &bt BT_CLR    &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &out OUT_TOG    &kp F1   &kp F2   &kp F3   &kp F4   &kp F5   &none
-&none  &kp LGUI      &kp LALT      &kp LCTRL     &kp LSHFT     &none           &kp F6   &kp F7   &kp F8   &kp F9   &kp F10  &none
-&none  &bootloader   &sys_reset    &none         &none         &none           &kp F11  &kp F12  &none    &none    &none    &none
-                                   &trans        &trans        &trans          &trans   &trans   &trans
+&none  &bootloader  &sys_reset  &trans  &trans  &trans    &m_pass  &trans        &trans        &trans        &studio_unlock  &none
+&none  &trans       &trans      &trans  &trans  &trans    &m_comp  &trans        &trans        &trans        &out OUT_TOG    &none
+&none  &trans       &trans      &trans  &trans  &trans    &none    &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_CLR      &none
+                                &trans  &trans  &leader    &num_word RAISE  &trans  &trans
+            >;
+        };
+
+        /* Layer 4: Toucan 2 Azoteq Trackpad Auto-Mouse Layer (activated by &mo 4 in toucan.dtsi) */
+        mouse_layer {
+            display-name = "MOU";
+            bindings = <
+&trans  &trans  &trans  &trans     &trans     &trans       &trans     &trans     &trans     &trans  &trans  &trans
+&trans  &trans  &trans  &trans     &trans     &trans       &trans     &trans     &trans     &trans  &trans  &trans
+&trans  &trans  &trans  &trans     &trans     &trans       &trans     &trans     &trans     &trans  &trans  &trans
+                        &mkp MCLK  &mkp LCLK  &mkp RCLK    &mkp LCLK  &mkp RCLK  &mkp MCLK
             >;
         };
     };
