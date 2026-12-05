@@ -2,6 +2,8 @@ manifest:
   remotes:
     - name: zmkfirmware
       url-base: https://github.com/zmkfirmware
+    - name: urob
+      url-base: https://github.com/urob
     - name: caksoylar
       url-base: https://github.com/caksoylar
     - name: geeksville
@@ -11,7 +13,10 @@ manifest:
   projects:
     - name: zmk
       remote: zmkfirmware
+      revision: v0.3
       import: app/west.yml
+    - name: zmk-leader-key
+      remote: urob
       revision: v0.3
     - name: zmk-rgbled-widget
       remote: caksoylar
