@@ -478,9 +478,9 @@
             display-name = "MAIN";
             bindings = <
 &none  &kp Q          &kp W          &kp E          &kp R          &kp T        &th X Y            &kp U          &kp I          &kp O          &th_p MINUS P  &none
-&none  &hml_as LGUI A &hml_as LALT S &hml_d LCTRL D &hml_f LSHFT F &kp G        &kp H              &hmr_j RSHFT J &hmr_k RCTRL K &hmr_l RALT L  &th_p SEMI SQT &none
+&none  &kp A          &hml_as LALT S &hml_d LCTRL D &hml_f LSHFT F &kp G        &kp H              &hmr_j RSHFT J &hmr_k RCTRL K &hmr_l RALT L  &th_p SEMI SQT &none
 &none  &kp Z          &kp X          &kp C          &kp V          &kp B        &kp N              &kp M          &kp COMMA      &kp DOT        &kp FSLH       &none
-                                     &mo LOWER      &kp LALT       &kp LCTRL    &leader            &spc_rse RAISE SPACE  &caps_word
+                                     &kp LGUI       &mo LOWER      &kp LCTRL                       &leader        &spc_rse RAISE SPACE  &caps_word
             >;
         };
 
