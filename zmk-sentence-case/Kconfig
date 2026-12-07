@@ -1,0 +1,17 @@
+config ZMK_SENTENCE_CASE
+    bool "Enable automatic sentence capitalization and standalone 'i' capitalization"
+    default n
+    help
+      Automatically capitalizes the first letter after sentence-ending
+      punctuation ('.', '!', '?', or Enter) followed by whitespace, and
+      capitalizes standalone 'i' (including contractions such as i'm, i've,
+      i'd, i'll) when followed by whitespace, apostrophe, or punctuation.
+
+config ZMK_SENTENCE_CASE_TIMEOUT_MS
+    int "Idle timeout in milliseconds before resetting sentence case state (0 disables)"
+    default 5000
+    range 0 30000
+    depends on ZMK_SENTENCE_CASE
+    help
+      Clears pending sentence-case and standalone-'i' state after this
+      duration of keyboard inactivity (in milliseconds). Set to 0 to disable.

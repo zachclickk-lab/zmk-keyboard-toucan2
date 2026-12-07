@@ -1,0 +1,4 @@
+name: zmk-sentence-case
+build:
+  cmake: .
+  kconfig: Kconfig
