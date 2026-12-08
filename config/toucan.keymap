@@ -488,10 +488,10 @@
         lower_layer {
             display-name = "LOWER";
             bindings = <
-&none  &kp ESC    &trans  &trans  &trans  &trans    &trans    &trans    &trans     &trans  &trans  &none
-&none  &kp DEL    &trans  &trans  &trans  &trans    &trans    &trans    &trans     &trans  &trans  &none
-&none  &kp LC(Z)  &trans  &trans  &trans  &trans    &trans    &kp UP    &trans     &trans  &trans  &none
-                          &kp LGUI  &kp LC(LA(DEL))  &trans    &kp LEFT  &kp DOWN  &kp RIGHT
+&none  &kp ESC    &trans  &trans    &trans    &trans             &trans    &trans    &trans     &kp UP    &trans     &none
+&none  &kp DEL    &trans  &trans    &trans    &trans             &trans    &trans    &kp LEFT   &kp DOWN  &kp RIGHT  &none
+&none  &kp LC(Z)  &trans  &trans    &trans    &trans             &trans    &trans    &trans     &trans    &trans     &none
+                          &kp LGUI  &trans    &kp LC(LA(DEL))    &trans    &trans    &trans
             >;
         };
 
