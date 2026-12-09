@@ -488,8 +488,8 @@
         lower_layer {
             display-name = "LOWER";
             bindings = <
-&none  &kp ESC    &trans  &trans    &trans    &trans             &trans    &trans    &trans     &kp UP    &trans     &none
-&none  &kp DEL    &trans  &trans    &trans    &trans             &trans    &trans    &kp LEFT   &kp DOWN  &kp RIGHT  &none
+&none  &kp ESC    &trans  &trans    &trans    &trans             &trans    &trans    &kp UP     &trans    &trans     &none
+&none  &kp DEL    &trans  &trans    &trans    &trans             &trans    &kp LEFT  &kp DOWN   &kp RIGHT &trans     &none
 &none  &kp LC(Z)  &trans  &trans    &trans    &trans             &trans    &trans    &trans     &trans    &trans     &none
                           &kp LGUI  &trans    &kp LC(LA(DEL))    &trans    &trans    &trans
             >;
