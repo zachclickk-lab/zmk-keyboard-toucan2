@@ -1,37 +1,38 @@
 #include <zephyr/kernel.h>
-
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
-#include <zmk/event_manager.h>
-#include <zmk/events/activity_state_changed.h>
-#include <zmk/events/battery_state_changed.h>
-#include <zmk/events/split_peripheral_status_changed.h>
-#include <zmk/events/ble_active_profile_changed.h>
-#include <zmk/events/endpoint_changed.h>
-#include <zmk/events/layer_state_changed.h>
-#include <zmk/events/usb_conn_state_changed.h>
-#include <zmk/events/wpm_state_changed.h>
+#include <zmk/activity.h>
 #include <zmk/battery.h>
 #include <zmk/ble.h>
 #include <zmk/display.h>
 #include <zmk/display/widgets/battery_status.h>
 #include <zmk/endpoints.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/activity_state_changed.h>
+#include <zmk/events/battery_state_changed.h>
+#include <zmk/events/ble_active_profile_changed.h>
+#include <zmk/events/endpoint_changed.h>
+#include <zmk/events/layer_state_changed.h>
+#include <zmk/events/split_peripheral_status_changed.h>
+#include <zmk/events/usb_conn_state_changed.h>
+#include <zmk/events/wpm_state_changed.h>
 #include <zmk/keymap.h>
-#include <zmk/usb.h>
 #include <zmk/split/central.h>
+#include <zmk/usb.h>
+#include <zmk/wpm.h>
 
 #if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
 #include "battery_arc.h"
 #include "battery_arc_peripheral.h"
-#include "profile_arc.h"
-#include "output_arc.h"
 #include "chart.h"
+#include "output_arc.h"
+#include "profile_arc.h"
 #else
 #include "battery.h"
 #include "battery_peripheral.h"
-#include "profile.h"
 #include "output.h"
+#include "profile.h"
 #endif
 
 #if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 1
@@ -42,51 +43,251 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include "layer.h"
 #endif
 
+#include "../assets/custom_animations.h"
 #include "screen.h"
 #include "sleep.h"
 
-struct connection_status_state {
-    bool connected;
-};
-
 static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
 
+/* Active screen profile and custom GIF animation state (managed on display work queue). */
+static uint8_t active_profile =
+    (CONFIG_NICE_VIEW_GEM_DEFAULT_PROFILE < SCREEN_PROFILE_COUNT)
+        ? CONFIG_NICE_VIEW_GEM_DEFAULT_PROFILE
+        : SCREEN_PROFILE_STATUS;
+static uint8_t active_anim_idx = 0;
+static bool is_anim_paused = false;
+
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+static lv_timer_t *anim_cycle_timer = NULL;
+static int64_t last_anim_cycle_ms = 0;
+#endif
+
 /**
- * Draw buffers
+ * Extensible screen profile registry.
+ *
+ * - Canvas-based profiles set `.uses_canvas = true` and implement `.draw_canvas`
+ *   to render onto `widget->canvas` (144x168).
+ * - Widget-based profiles (such as full-screen `lv_animimg`) set `.uses_canvas = false`
+ *   and use `.on_enter` / `.on_leave` to show, start, pause, or hide their LVGL objects.
  **/
+struct screen_profile_ops {
+    const char *name;
+    bool uses_canvas;
+    void (*draw_canvas)(lv_obj_t *canvas, const struct status_state *state);
+    void (*on_enter)(struct zmk_widget_screen *widget);
+    void (*on_leave)(struct zmk_widget_screen *widget);
+};
 
-static void draw_top(lv_obj_t *widget, lv_color_t cbuf[], const struct status_state *state) {
-    lv_obj_t *canvas = lv_obj_get_child(widget, 0);
-    fill_background(canvas);
-
-    if (is_sleep_screen_active()) {
-        draw_sleep_screen(canvas);
-        return;
-    }
-
-    // Draw widgets
+static void draw_status_profile_canvas(lv_obj_t *canvas, const struct status_state *state) {
     draw_output_status(canvas, state);
-    #if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
+#if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
     draw_chart_status(canvas, state);
-    #endif
+#endif
     draw_layer_status(canvas, state);
     draw_profile_status(canvas, state);
     draw_battery_status(canvas, state);
     draw_battery_peripheral_status(canvas, state);
 }
 
+static void configure_widget_animation(struct zmk_widget_screen *widget) {
+    if (widget->anim_obj == NULL) {
+        return;
+    }
+
+    const struct custom_anim_entry *entry = &custom_anims[active_anim_idx];
+    lv_anim_del(widget->anim_obj, NULL);
+
+    lv_obj_set_size(widget->anim_obj, entry->width, entry->height);
+    lv_obj_align(widget->anim_obj, LV_ALIGN_CENTER, 0, 0);
+    lv_animimg_set_src(widget->anim_obj, entry->frames, entry->frame_count);
+    lv_img_set_src(widget->anim_obj, entry->frames[0]);
+    lv_animimg_set_duration(widget->anim_obj, CONFIG_NICE_VIEW_GEM_ANIMATION_MS);
+    lv_animimg_set_repeat_count(widget->anim_obj, LV_ANIM_REPEAT_INFINITE);
+
+    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_anim_paused &&
+        !is_sleep_screen_active() && entry->frame_count > 1) {
+        lv_animimg_start(widget->anim_obj);
+    }
+}
+
+static void anim_profile_on_enter(struct zmk_widget_screen *widget) {
+    if (widget->anim_obj == NULL) {
+        return;
+    }
+    lv_obj_clear_flag(widget->anim_obj, LV_OBJ_FLAG_HIDDEN);
+    configure_widget_animation(widget);
+}
+
+static void anim_profile_on_leave(struct zmk_widget_screen *widget) {
+    if (widget->anim_obj == NULL) {
+        return;
+    }
+    lv_anim_del(widget->anim_obj, NULL);
+    lv_obj_add_flag(widget->anim_obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
+    [SCREEN_PROFILE_STATUS] = {
+        .name = "status",
+        .uses_canvas = true,
+        .draw_canvas = draw_status_profile_canvas,
+        .on_enter = NULL,
+        .on_leave = NULL,
+    },
+    [SCREEN_PROFILE_ANIMATION] = {
+        .name = "animation",
+        .uses_canvas = false,
+        .draw_canvas = NULL,
+        .on_enter = anim_profile_on_enter,
+        .on_leave = anim_profile_on_leave,
+    },
+    /* Add future custom screen profiles here (matching enum nice_view_gem_profile_id). */
+};
+
+static void sync_cycle_timer_state(void) {
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+    if (anim_cycle_timer == NULL) {
+        return;
+    }
+    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_anim_paused &&
+        !is_sleep_screen_active()) {
+        lv_timer_resume(anim_cycle_timer);
+    } else {
+        lv_timer_pause(anim_cycle_timer);
+    }
+#endif
+}
+
+static void draw_canvas_for_widget(struct zmk_widget_screen *widget) {
+    if (widget->canvas == NULL) {
+        return;
+    }
+
+    if (is_sleep_screen_active()) {
+        fill_background(widget->canvas);
+        draw_sleep_screen(widget->canvas);
+        return;
+    }
+
+    const struct screen_profile_ops *ops = &screen_profiles[active_profile];
+    if (!ops->uses_canvas || ops->draw_canvas == NULL) {
+        return;
+    }
+
+    fill_background(widget->canvas);
+    ops->draw_canvas(widget->canvas, &widget->state);
+}
+
+static void apply_active_profile_to_widget(struct zmk_widget_screen *widget) {
+    if (is_sleep_screen_active()) {
+        anim_profile_on_leave(widget);
+        lv_obj_clear_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
+        draw_canvas_for_widget(widget);
+        return;
+    }
+
+    const struct screen_profile_ops *ops = &screen_profiles[active_profile];
+    if (ops->uses_canvas) {
+        anim_profile_on_leave(widget);
+        lv_obj_clear_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
+        draw_canvas_for_widget(widget);
+    } else {
+        lv_obj_add_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
+        if (ops->on_enter != NULL) {
+            ops->on_enter(widget);
+        }
+    }
+}
+
+void next_custom_animation(void) {
+    active_anim_idx = (active_anim_idx + 1U) % CUSTOM_ANIM_COUNT;
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+    last_anim_cycle_ms = k_uptime_get();
+    if (anim_cycle_timer != NULL) {
+        lv_timer_reset(anim_cycle_timer);
+    }
+#endif
+
+    struct zmk_widget_screen *widget;
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+        configure_widget_animation(widget);
+    }
+}
+
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+static void anim_cycle_timer_cb(lv_timer_t *timer) {
+    ARG_UNUSED(timer);
+    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_anim_paused &&
+        !is_sleep_screen_active()) {
+        next_custom_animation();
+    }
+}
+#endif
+
+static void cycle_screen_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+
+    if (is_sleep_screen_active()) {
+        return;
+    }
+
+    /*
+     * Unified cycle order:
+     *   Profile 0 (Status HUD) -> Profile 1 (GIF 0 -> GIF 1 -> ... -> GIF N-1)
+     *   -> Future Profiles (if any) -> Profile 0 (Status HUD).
+     */
+    if (active_profile == SCREEN_PROFILE_ANIMATION &&
+        (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {
+        next_custom_animation();
+        return;
+    }
+
+    const struct screen_profile_ops *prev_ops = &screen_profiles[active_profile];
+    struct zmk_widget_screen *widget;
+    if (prev_ops->on_leave != NULL) {
+        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            prev_ops->on_leave(widget);
+        }
+    }
+
+    if (active_profile == SCREEN_PROFILE_ANIMATION) {
+        active_anim_idx = 0;
+    }
+
+    active_profile = (active_profile + 1U) % SCREEN_PROFILE_COUNT;
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+    if (active_profile == SCREEN_PROFILE_ANIMATION) {
+        last_anim_cycle_ms = k_uptime_get();
+        if (anim_cycle_timer != NULL) {
+            lv_timer_reset(anim_cycle_timer);
+        }
+    }
+#endif
+
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+        apply_active_profile_to_widget(widget);
+    }
+    sync_cycle_timer_state();
+}
+
+K_WORK_DEFINE(cycle_screen_work, cycle_screen_work_cb);
+
+void nice_view_gem_next_screen_request(void) {
+    if (zmk_display_is_initialized()) {
+        k_work_submit_to_queue(zmk_display_work_q(), &cycle_screen_work);
+    }
+}
+
 /**
- * Battery status
+ * Battery status (Central / Left)
  **/
-// L
 static void set_battery_status(struct zmk_widget_screen *widget,
                                struct battery_status_state state) {
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
     widget->state.charging = state.usb_present;
-#endif /* IS_ENABLED(CONFIG_USB_DEVICE_STACK) */
+#endif
     widget->state.battery = state.level;
-
-    draw_top(widget->obj, widget->cbuf, &widget->state);
+    draw_canvas_for_widget(widget);
 }
 
 static void battery_status_update_cb(struct battery_status_state state) {
@@ -101,7 +302,7 @@ static struct battery_status_state battery_status_get_state(const zmk_event_t *e
         .level = (ev != NULL) ? ev->state_of_charge : zmk_battery_state_of_charge(),
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
         .usb_present = zmk_usb_is_powered(),
-#endif /* IS_ENABLED(CONFIG_USB_DEVICE_STACK) */
+#endif
     };
 }
 
@@ -111,52 +312,58 @@ ZMK_DISPLAY_WIDGET_LISTENER(widget_battery_status, struct battery_status_state,
 ZMK_SUBSCRIPTION(widget_battery_status, zmk_battery_state_changed);
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
 ZMK_SUBSCRIPTION(widget_battery_status, zmk_usb_conn_state_changed);
-#endif /* IS_ENABLED(CONFIG_USB_DEVICE_STACK) */
+#endif
 
-// R
+/**
+ * Battery status (Peripheral / Right)
+ **/
 static void set_battery_peripheral_status(struct zmk_widget_screen *widget,
-                               struct battery_peripheral_status_state state) {
+                                          struct battery_peripheral_status_state state) {
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
     widget->state.charging_p = state.usb_present;
-#endif /* IS_ENABLED(CONFIG_USB_DEVICE_STACK) */
+#endif
 
-    uint8_t level;
+    uint8_t level = 0;
     zmk_split_central_get_peripheral_battery_level(0, &level);
 
     widget->state.battery_p = level;
-    draw_top(widget->obj, widget->cbuf, &widget->state);
+    draw_canvas_for_widget(widget);
 }
 
 static void battery_peripheral_status_update_cb(struct battery_peripheral_status_state state) {
     struct zmk_widget_screen *widget;
-
-    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_battery_peripheral_status(widget, state); }
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+        set_battery_peripheral_status(widget, state);
+    }
 }
 
-static struct battery_peripheral_status_state battery_peripheral_status_get_state(const zmk_event_t *eh) {
-    const struct zmk_peripheral_battery_state_changed *ev = as_zmk_peripheral_battery_state_changed(eh);
-
+static struct battery_peripheral_status_state
+battery_peripheral_status_get_state(const zmk_event_t *eh) {
+    const struct zmk_peripheral_battery_state_changed *ev =
+        as_zmk_peripheral_battery_state_changed(eh);
 
     return (struct battery_peripheral_status_state){
-        .level = ev->state_of_charge,
+        .level = (ev != NULL) ? ev->state_of_charge : 0,
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
         .usb_present = zmk_usb_is_powered(),
-#endif /* IS_ENABLED(CONFIG_USB_DEVICE_STACK) */
+#endif
     };
 }
 
-ZMK_DISPLAY_WIDGET_LISTENER(widget_battery_peripheral_status, struct battery_peripheral_status_state,
-                            battery_peripheral_status_update_cb, battery_peripheral_status_get_state);
+ZMK_DISPLAY_WIDGET_LISTENER(widget_battery_peripheral_status,
+                            struct battery_peripheral_status_state,
+                            battery_peripheral_status_update_cb,
+                            battery_peripheral_status_get_state);
 
 ZMK_SUBSCRIPTION(widget_battery_peripheral_status, zmk_peripheral_battery_state_changed);
 
 /**
  * Layer status
  **/
-
 static void set_layer_status(struct zmk_widget_screen *widget, struct layer_status_state state) {
+    ARG_UNUSED(state);
     widget->state.layer_index = zmk_keymap_highest_layer_active();
-    draw_top(widget->obj, widget->cbuf3, &widget->state);
+    draw_canvas_for_widget(widget);
 }
 
 static void layer_status_update_cb(struct layer_status_state state) {
@@ -165,21 +372,20 @@ static void layer_status_update_cb(struct layer_status_state state) {
 }
 
 static struct layer_status_state layer_status_get_state(const zmk_event_t *eh) {
-    uint8_t index = zmk_keymap_highest_layer_active();
-    return (struct layer_status_state) {
-        .index = index
+    ARG_UNUSED(eh);
+    return (struct layer_status_state){
+        .index = zmk_keymap_highest_layer_active(),
     };
 }
 
 ZMK_DISPLAY_WIDGET_LISTENER(widget_layer_status, struct layer_status_state, layer_status_update_cb,
-                            layer_status_get_state)
+                            layer_status_get_state);
 
 ZMK_SUBSCRIPTION(widget_layer_status, zmk_layer_state_changed);
 
 /**
  * Output status
  **/
-
 static void set_output_status(struct zmk_widget_screen *widget,
                               const struct output_status_state *state) {
     widget->state.selected_endpoint = state->selected_endpoint;
@@ -187,7 +393,7 @@ static void set_output_status(struct zmk_widget_screen *widget,
     widget->state.active_profile_connected = state->active_profile_connected;
     widget->state.active_profile_bonded = state->active_profile_bonded;
 
-    draw_top(widget->obj, widget->cbuf, &widget->state);
+    draw_canvas_for_widget(widget);
 }
 
 static void output_status_update_cb(struct output_status_state state) {
@@ -195,7 +401,8 @@ static void output_status_update_cb(struct output_status_state state) {
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_output_status(widget, &state); }
 }
 
-static struct output_status_state output_status_get_state(const zmk_event_t *_eh) {
+static struct output_status_state output_status_get_state(const zmk_event_t *eh) {
+    ARG_UNUSED(eh);
     return (struct output_status_state){
         .selected_endpoint = zmk_endpoints_selected(),
         .active_profile_index = zmk_ble_active_profile_index(),
@@ -205,7 +412,7 @@ static struct output_status_state output_status_get_state(const zmk_event_t *_eh
 }
 
 ZMK_DISPLAY_WIDGET_LISTENER(widget_output_status, struct output_status_state,
-                            output_status_update_cb, output_status_get_state)
+                            output_status_update_cb, output_status_get_state);
 ZMK_SUBSCRIPTION(widget_output_status, zmk_endpoint_changed);
 
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
@@ -216,15 +423,48 @@ ZMK_SUBSCRIPTION(widget_output_status, zmk_ble_active_profile_changed);
 #endif
 
 /**
- * Activity state handling for sleep screen
+ * Activity state handling (battery protection: pause on IDLE/SLEEP, resume on ACTIVE)
  **/
+static atomic_t pending_activity_state = ATOMIC_INIT(ZMK_ACTIVITY_ACTIVE);
 
-static void force_redraw_all_widgets(void) {
+static void activity_display_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    enum zmk_activity_state state = (enum zmk_activity_state)atomic_get(&pending_activity_state);
     struct zmk_widget_screen *widget;
-    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
-        draw_top(widget->obj, widget->cbuf, &widget->state);
+
+    if (state == ZMK_ACTIVITY_IDLE) {
+        is_anim_paused = true;
+        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            if (widget->anim_obj != NULL) {
+                lv_anim_del(widget->anim_obj, NULL);
+            }
+        }
+        sync_cycle_timer_state();
+    } else if (state == ZMK_ACTIVITY_ACTIVE) {
+        bool was_sleeping = is_sleep_screen_active();
+        set_sleep_screen_active(false);
+        is_anim_paused = false;
+
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+        if (active_profile == SCREEN_PROFILE_ANIMATION &&
+            (k_uptime_get() - last_anim_cycle_ms) >=
+                ((int64_t)CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC * 1000LL)) {
+            next_custom_animation();
+        }
+#endif
+
+        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            if (was_sleeping) {
+                apply_active_profile_to_widget(widget);
+            } else if (active_profile == SCREEN_PROFILE_ANIMATION) {
+                configure_widget_animation(widget);
+            }
+        }
+        sync_cycle_timer_state();
     }
 }
+
+K_WORK_DEFINE(activity_display_work, activity_display_work_cb);
 
 static int display_activity_event_handler(const zmk_event_t *eh) {
     struct zmk_activity_state_changed *ev = as_zmk_activity_state_changed(eh);
@@ -234,20 +474,29 @@ static int display_activity_event_handler(const zmk_event_t *eh) {
 
     switch (ev->state) {
     case ZMK_ACTIVITY_ACTIVE:
-        set_sleep_screen_active(false);
-        // No need to force a redraw, it will happen automatically if really coming back from sleep (ACTIVE also comes after IDLE)
-        //force_redraw_all_widgets();
+    case ZMK_ACTIVITY_IDLE:
+        atomic_set(&pending_activity_state, (atomic_val_t)ev->state);
+        if (zmk_display_is_initialized()) {
+            k_work_submit_to_queue(zmk_display_work_q(), &activity_display_work);
+        }
         break;
-    case ZMK_ACTIVITY_SLEEP:
+
+    case ZMK_ACTIVITY_SLEEP: {
+        is_anim_paused = true;
         set_sleep_screen_active(true);
-        force_redraw_all_widgets();
-        // Force LVGL to process pending updates and flush to display hardware
-        // before the CPU enters deep sleep
+        sync_cycle_timer_state();
+
+        struct zmk_widget_screen *widget;
+        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            apply_active_profile_to_widget(widget);
+        }
+        /* Flush sleep screen synchronously before MCU enters deep sleep. */
         lv_task_handler();
         lv_refr_now(NULL);
         break;
+    }
     default:
-        break; // ignore other states (like IDLE)
+        break;
     }
     return 0;
 }
@@ -257,18 +506,16 @@ ZMK_SUBSCRIPTION(nice_view_gem_display, zmk_activity_state_changed);
 
 #if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
 /**
- * WPM status
- */
-    static void set_chart_status(struct zmk_widget_screen *widget, struct chart_status_state state) {
+ * WPM chart status
+ **/
+static void set_chart_status(struct zmk_widget_screen *widget, struct chart_status_state state) {
     widget->state.wpm = state.wpm;
-    draw_top(widget->obj, widget->cbuf, &widget->state);
+    draw_canvas_for_widget(widget);
 }
 
 static void chart_status_update_cb(struct chart_status_state state) {
     struct zmk_widget_screen *widget;
-    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
-        set_chart_status(widget, state);
-    }
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_chart_status(widget, state); }
 }
 
 static struct chart_status_state chart_status_get_state(const zmk_event_t *eh) {
@@ -278,35 +525,57 @@ static struct chart_status_state chart_status_get_state(const zmk_event_t *eh) {
     };
 }
 
-ZMK_DISPLAY_WIDGET_LISTENER(widget_chart_status, struct chart_status_state,
-                            chart_status_update_cb, chart_status_get_state);
+ZMK_DISPLAY_WIDGET_LISTENER(widget_chart_status, struct chart_status_state, chart_status_update_cb,
+                            chart_status_get_state);
 ZMK_SUBSCRIPTION(widget_chart_status, zmk_wpm_state_changed);
 #endif
 
 /**
  * Initialization
  **/
-
 int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
     widget->obj = lv_obj_create(parent);
     lv_obj_set_size(widget->obj, SCREEN_WIDTH, SCREEN_HEIGHT);
+    lv_obj_set_style_bg_color(widget->obj, LVGL_BACKGROUND, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(widget->obj, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(widget->obj, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(widget->obj, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(widget->obj, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(widget->obj, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *top = lv_canvas_create(widget->obj);
-    lv_obj_align(top, LV_ALIGN_TOP_RIGHT, 0, 0);
-    lv_canvas_set_buffer(top, widget->cbuf, SCREEN_WIDTH, SCREEN_HEIGHT, LV_IMG_CF_TRUE_COLOR);
+    widget->canvas = lv_canvas_create(widget->obj);
+    lv_obj_align(widget->canvas, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_canvas_set_buffer(widget->canvas, widget->cbuf, SCREEN_WIDTH, SCREEN_HEIGHT,
+                         LV_IMG_CF_TRUE_COLOR);
+
+    widget->anim_obj = lv_animimg_create(widget->obj);
+    lv_obj_set_style_pad_all(widget->anim_obj, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(widget->anim_obj, 0, LV_PART_MAIN);
+    configure_widget_animation(widget);
 
     sys_slist_append(&widgets, &widget->node);
+
     widget_battery_status_init();
     widget_battery_peripheral_status_init();
     widget_layer_status_init();
     widget_output_status_init();
 
-    #if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
+#if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
     widget_chart_status_init();
-    #endif
+#endif
+
+#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+    if (anim_cycle_timer == NULL) {
+        last_anim_cycle_ms = k_uptime_get();
+        anim_cycle_timer = lv_timer_create(
+            anim_cycle_timer_cb, (uint32_t)CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC * 1000U, NULL);
+    }
+#endif
+
+    apply_active_profile_to_widget(widget);
+    sync_cycle_timer_state();
 
     return 0;
 }
 
 lv_obj_t *zmk_widget_screen_obj(struct zmk_widget_screen *widget) { return widget->obj; }
-

@@ -96,6 +96,14 @@
 };
 
 / {
+    behaviors {
+        next_anim: next_anim {
+            compatible = "zmk,behavior-next-anim";
+            #binding-cells = <0>;
+            display-name = "Next Screen";
+        };
+    };
+
     input_processors {
         zip_zoom_mapper: zip_zoom_mapper {
             compatible = "zmk,input-processor-zoom";

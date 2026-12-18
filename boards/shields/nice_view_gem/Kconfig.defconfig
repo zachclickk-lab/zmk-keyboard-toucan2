@@ -27,7 +27,7 @@ choice ZMK_DISPLAY_STATUS_SCREEN
 endchoice
 
 config LV_Z_MEM_POOL_SIZE
-    default 4096 if ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
+    default 6144 if ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
 
 config ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
     imply NICE_VIEW_WIDGET_STATUS
@@ -46,6 +46,18 @@ config NICE_VIEW_WIDGET_INVERTED
 
 if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
 
+config NICE_VIEW_GEM_DEFAULT_PROFILE
+    int "Initial central screen profile on boot (0 = Status HUD, 1 = Fullsize Animation)"
+    default 0
+    range 0 16
+
+config NICE_VIEW_GEM_ANIMATION_MS
+    int "Total playback duration of one GIF animation cycle in milliseconds"
+    default 2000
+
+config NICE_VIEW_GEM_ANIM_CYCLE_SEC
+    int "Seconds between automatic GIF rotations on animation profile (0 to disable)"
+    default 300
 
 endif # !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
 

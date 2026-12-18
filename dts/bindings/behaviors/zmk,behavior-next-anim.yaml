@@ -1,0 +1,8 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Cycle central display screen profile / custom GIF animation
+
+compatible: "zmk,behavior-next-anim"
+
+include: zero_param.yaml
