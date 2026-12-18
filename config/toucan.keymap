@@ -488,10 +488,10 @@
         lower_layer {
             display-name = "LOWER";
             bindings = <
-&none  &kp ESC    &trans  &trans  &trans  &trans    &trans    &trans    &trans     &trans  &trans  &none
-&none  &kp DEL    &trans  &trans  &trans  &trans    &trans    &trans    &trans     &trans  &trans  &none
-&none  &kp LC(Z)  &trans  &trans  &trans  &trans    &trans    &kp UP    &trans     &trans  &trans  &none
-                          &kp LGUI  &kp LC(LA(DEL))  &trans    &kp LEFT  &kp DOWN  &kp RIGHT
+&none  &kp ESC    &trans  &trans  &trans  &trans    &trans    &trans     &kp UP    &trans     &trans  &none
+&none  &kp DEL    &trans  &trans  &trans  &trans    &trans    &kp LEFT   &kp DOWN  &kp RIGHT  &trans  &none
+&none  &kp LC(Z)  &trans  &trans  &trans  &trans    &trans    &trans     &trans    &trans     &trans  &none
+                          &kp LGUI  &kp LC(LA(DEL))  &trans    &trans     &trans    &trans
             >;
         };
 
@@ -506,14 +506,14 @@
             >;
         };
 
-        /* Layer 3: _ADJUST (Tri-Layer LOWER + RAISE; Macros, Num Word, BLE/Studio/Bootloader) */
+        /* Layer 3: _ADJUST (Tri-Layer LOWER + RAISE; Macros, Num Word, Display, BLE/Studio/Bootloader) */
         adjust_layer {
             display-name = "ADJUST";
             bindings = <
-&none  &bootloader  &sys_reset  &trans  &trans  &trans    &m_pass  &trans        &trans        &trans        &studio_unlock  &none
-&none  &trans       &trans      &trans  &trans  &trans    &m_comp  &trans        &trans        &trans        &out OUT_TOG    &none
-&none  &trans       &trans      &trans  &trans  &trans    &none    &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_CLR      &none
-                                &trans  &trans  &leader    &num_word RAISE  &trans  &trans
+&none  &bootloader  &sys_reset  &trans  &trans  &trans    &m_pass       &trans        &trans        &trans        &studio_unlock  &none
+&none  &trans       &trans      &trans  &trans  &trans    &m_comp       &next_anim    &trans        &trans        &out OUT_TOG    &none
+&none  &trans       &trans      &trans  &trans  &trans    &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_SEL 3  &bt BT_CLR      &none
+                                &trans  &trans  &leader   &num_word RAISE  &trans  &trans
             >;
         };
 
