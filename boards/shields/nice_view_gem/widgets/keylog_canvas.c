@@ -15,6 +15,7 @@
 
 #include <zephyr/sys/atomic.h>
 
+#include "../assets/brawl_frames.h"
 #include "../assets/dancing_baby_frames.h"
 #include "../assets/keylog_fonts.h"
 #include "keylog_canvas.h"
@@ -1393,6 +1394,65 @@ static void render_dancing_baby(void) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Style 8: Homestar Runner vs. Strong Bad Keystroke-Actuated Brawl ("BRAWL")
+ * --------------------------------------------------------------------------- */
+
+static atomic_t brawl_active = ATOMIC_INIT(0);
+static atomic_t brawl_press_seq = ATOMIC_INIT(0);
+static atomic_t brawl_frame_atomic = ATOMIC_INIT(FRAME_IDLE);
+
+void keylog_canvas_brawl_set_active(bool active) {
+    if (active) {
+        atomic_set(&brawl_press_seq, 0);
+        atomic_set(&brawl_frame_atomic, FRAME_IDLE);
+        atomic_set(&brawl_active, 1);
+    } else {
+        atomic_set(&brawl_active, 0);
+        atomic_set(&brawl_frame_atomic, FRAME_IDLE);
+    }
+}
+
+bool keylog_canvas_brawl_on_keypress(void) {
+    if (atomic_get(&brawl_active) == 0) {
+        return false;
+    }
+    /*
+     * Odd keypresses (1st, 3rd, 5th...): Homestar punches Strong Bad (HS_PUNCH_1 / HS_PUNCH_2).
+     * Even keypresses (2nd, 4th, 6th...): Strong Bad punches Homestar (SB_PUNCH_1 / SB_PUNCH_2).
+     */
+    static const uint8_t punch_cycle[4] = {
+        FRAME_HS_PUNCH_1,
+        FRAME_SB_PUNCH_1,
+        FRAME_HS_PUNCH_2,
+        FRAME_SB_PUNCH_2,
+    };
+    uint32_t seq = (uint32_t)atomic_inc(&brawl_press_seq);
+    atomic_set(&brawl_frame_atomic, (atomic_val_t)punch_cycle[seq & 3U]);
+    return true;
+}
+
+void keylog_canvas_brawl_reset_idle(void) {
+    atomic_set(&brawl_frame_atomic, FRAME_IDLE);
+}
+
+bool keylog_canvas_brawl_is_idle(void) {
+    return (uint8_t)atomic_get(&brawl_frame_atomic) == FRAME_IDLE;
+}
+
+static void render_brawl(lv_obj_t *canvas, bool dark_mode) {
+    lv_color_t bg = dark_mode ? lv_color_black() : lv_color_white();
+    lv_color_t fg = dark_mode ? lv_color_white() : lv_color_black();
+    lv_canvas_set_palette(canvas, 0, bg);
+    lv_canvas_set_palette(canvas, 1, fg);
+
+    uint8_t frame_idx = (uint8_t)atomic_get(&brawl_frame_atomic);
+    if (frame_idx >= BRAWL_FRAME_COUNT) {
+        frame_idx = FRAME_IDLE;
+    }
+    memcpy(&keylog_canvas_buf[CANVAS_PALETTE_BYTES], brawl_frames[frame_idx], BRAWL_FRAME_BYTES);
+}
+
+/* ---------------------------------------------------------------------------
  * Public canvas lifecycle & dispatch
  * --------------------------------------------------------------------------- */
 
@@ -1407,6 +1467,12 @@ lv_obj_t *keylog_canvas_create(lv_obj_t *parent) {
 
 void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dark_mode) {
     if (canvas == NULL) {
+        return;
+    }
+
+    if (style == KEYLOG_STYLE_CANVAS_BRAWL) {
+        render_brawl(canvas, dark_mode);
+        lv_obj_invalidate(canvas);
         return;
     }
 

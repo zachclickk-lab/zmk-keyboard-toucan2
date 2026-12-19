@@ -26,3 +26,9 @@ void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dar
 void keylog_canvas_baby_set_active(bool active);
 bool keylog_canvas_baby_on_keypress(void);
 void keylog_canvas_baby_advance_frame(void);
+
+/* Homestar vs. Strong Bad keystroke-actuated BRAWL state controls. */
+void keylog_canvas_brawl_set_active(bool active);
+bool keylog_canvas_brawl_on_keypress(void);
+void keylog_canvas_brawl_reset_idle(void);
+bool keylog_canvas_brawl_is_idle(void);

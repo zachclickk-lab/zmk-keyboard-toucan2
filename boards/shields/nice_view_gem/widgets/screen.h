@@ -21,7 +21,7 @@ enum nice_view_gem_profile_id {
     SCREEN_PROFILE_KEYLOG_6X12_SYM,
     /* --- End Keypress Wall Showcase --- */
 
-    /* --- 1-Bit Canvas Showcase (6 styles, shared buffer; theme toggled via &toggle_theme) --- */
+    /* --- 1-Bit Canvas Showcase (8 styles, shared buffer; theme toggled via &toggle_theme) --- */
     SCREEN_PROFILE_CANVAS_BADGES,
     SCREEN_PROFILE_CANVAS_RECEDE,
     SCREEN_PROFILE_CANVAS_CAD_HERO,
@@ -29,6 +29,7 @@ enum nice_view_gem_profile_id {
     SCREEN_PROFILE_CANVAS_RECEIPT,
     SCREEN_PROFILE_CANVAS_CRAWL,
     SCREEN_PROFILE_CANVAS_DANCING_BABY,
+    SCREEN_PROFILE_BRAWL,
     /* --- End 1-Bit Canvas Showcase --- */
 
     SCREEN_PROFILE_COUNT

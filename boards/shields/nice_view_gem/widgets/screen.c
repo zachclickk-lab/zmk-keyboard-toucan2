@@ -192,7 +192,7 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_KEYLOG_6X12_SYM] = KEYLOG_PROFILE_ENTRY("kl_6x12_sym", KEYLOG_STYLE_6X12_SYM),
     /* --- End Keypress Wall Showcase --- */
 
-    /* --- 1-Bit Canvas Showcase (6 styles, shared buffer) --- */
+    /* --- 1-Bit Canvas Showcase (8 styles, shared buffer) --- */
     [SCREEN_PROFILE_CANVAS_BADGES] = KEYLOG_PROFILE_ENTRY("cv_badges", KEYLOG_STYLE_CANVAS_BADGES),
     [SCREEN_PROFILE_CANVAS_RECEDE] = KEYLOG_PROFILE_ENTRY("cv_recede", KEYLOG_STYLE_CANVAS_RECEDE),
     [SCREEN_PROFILE_CANVAS_CAD_HERO] =
@@ -204,6 +204,7 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_CANVAS_CRAWL] = KEYLOG_PROFILE_ENTRY("cv_crawl", KEYLOG_STYLE_CANVAS_CRAWL),
     [SCREEN_PROFILE_CANVAS_DANCING_BABY] =
         KEYLOG_PROFILE_ENTRY("cv_baby", KEYLOG_STYLE_CANVAS_DANCING_BABY),
+    [SCREEN_PROFILE_BRAWL] = KEYLOG_PROFILE_ENTRY("brawl", KEYLOG_STYLE_CANVAS_BRAWL),
     /* --- End 1-Bit Canvas Showcase --- */
 };
 

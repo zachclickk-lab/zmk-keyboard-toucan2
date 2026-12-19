@@ -13,6 +13,7 @@
 #include <dt-bindings/zmk/hid_usage.h>
 #include <dt-bindings/zmk/hid_usage_pages.h>
 #include <dt-bindings/zmk/modifiers.h>
+#include <zmk/display.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk/hid.h>
@@ -33,6 +34,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define KEYLOG_TOAST_MS            1000U
 #define KEYLOG_DELTA_MAX_MS        9999U
 #define BABY_MIN_FRAME_INTERVAL_MS 140U /* ~7 FPS cap to prevent Sharp MIP SPI bus saturation */
+#define BRAWL_IDLE_TIMEOUT_MS      400U /* One-shot return-to-idle delay after typing pauses */
 
 #define MOD_MASK_SHIFT (MOD_LSFT | MOD_RSFT)
 
@@ -135,6 +137,10 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .toast_text = "BABY",
         .is_canvas = true,
     },
+    [KEYLOG_STYLE_CANVAS_BRAWL] = {
+        .toast_text = "BRAWL",
+        .is_canvas = true,
+    },
 };
 
 /* Shared static keystroke history ring buffer (512 events). */
@@ -153,6 +159,22 @@ static uint32_t pending_mod_kc = 0;
 static uint16_t cell_cp[KEYLOG_MAX_CELLS];
 static char wall_text_buf[KEYLOG_WALL_BUF_SIZE];
 static char cursor_text_buf[KEYLOG_CURSOR_BUF_SZ];
+
+/* Single one-shot idle reset timer for BRAWL profile (zero polling timers while idle). */
+static struct keylog_widget *active_brawl_widget = NULL;
+static atomic_t brawl_last_keydown_ms = ATOMIC_INIT(0);
+
+static void brawl_idle_work_cb(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(brawl_idle_work, brawl_idle_work_cb);
+
+static void trigger_keylog_notify(void) {
+    k_mutex_lock(&keylog_mutex, K_FOREVER);
+    keylog_notify_cb_t cb = notify_cb;
+    k_mutex_unlock(&keylog_mutex);
+    if (cb != NULL) {
+        cb();
+    }
+}
 
 static void ring_push(uint8_t kind, char ch) {
     int64_t now_ms = k_uptime_get();
@@ -386,13 +408,34 @@ static bool mod_kc_to_token(uint32_t kc, uint8_t *kind_out) {
 
 static int keylog_keycode_listener(const zmk_event_t *eh) {
     const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
-    if (ev == NULL || ev->usage_page != HID_USAGE_KEY) {
+    if (ev == NULL) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    /* Actuate BRAWL fight punch on every key-down while BRAWL is active. */
+    bool brawl_advanced = false;
+    if (ev->state && keylog_canvas_brawl_on_keypress()) {
+        brawl_advanced = true;
+        atomic_set(&brawl_last_keydown_ms, (atomic_val_t)(uint32_t)k_uptime_get());
+        if (zmk_display_is_initialized()) {
+            k_work_reschedule_for_queue(zmk_display_work_q(), &brawl_idle_work,
+                                        K_MSEC(BRAWL_IDLE_TIMEOUT_MS));
+        }
+    }
+
+    if (ev->usage_page != HID_USAGE_KEY) {
+        if (brawl_advanced) {
+            trigger_keylog_notify();
+        }
         return ZMK_EV_EVENT_BUBBLE;
     }
 
     /* Omit standalone Shift presses completely so Shift never spams SHF. */
     if (ev->keycode == HID_USAGE_KEY_KEYBOARD_LEFTSHIFT ||
         ev->keycode == HID_USAGE_KEY_KEYBOARD_RIGHTSHIFT) {
+        if (brawl_advanced) {
+            trigger_keylog_notify();
+        }
         return ZMK_EV_EVENT_BUBBLE;
     }
 
@@ -401,6 +444,9 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     if (mod_kc_to_token(ev->keycode, &mod_kind)) {
         if (ev->state) {
             pending_mod_kc = ev->keycode;
+            if (brawl_advanced) {
+                trigger_keylog_notify();
+            }
         } else if (pending_mod_kc == ev->keycode) {
             pending_mod_kc = 0;
             ring_push(mod_kind, 0);
@@ -425,13 +471,8 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     struct keylog_event resolved;
     if (hid_to_event(ev->keycode, shifted, &resolved)) {
         ring_push(resolved.kind, resolved.ch);
-    } else if (baby_advanced) {
-        k_mutex_lock(&keylog_mutex, K_FOREVER);
-        keylog_notify_cb_t cb = notify_cb;
-        k_mutex_unlock(&keylog_mutex);
-        if (cb != NULL) {
-            cb();
-        }
+    } else if (baby_advanced || brawl_advanced) {
+        trigger_keylog_notify();
     }
 
     return ZMK_EV_EVENT_BUBBLE;
@@ -823,16 +864,47 @@ void keylog_widget_refresh(struct keylog_widget *kw) {
     lv_label_set_text_static(kw->cursor_lbl, cursor_text_buf);
 }
 
+static void brawl_idle_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    struct keylog_widget *kw = active_brawl_widget;
+    if (kw == NULL || !kw->visible || kw->style != KEYLOG_STYLE_CANVAS_BRAWL) {
+        keylog_canvas_brawl_reset_idle();
+        return;
+    }
+    if (kw->anim_paused) {
+        return;
+    }
+
+    uint32_t now_ms = (uint32_t)k_uptime_get();
+    uint32_t last_ms = (uint32_t)atomic_get(&brawl_last_keydown_ms);
+    uint32_t elapsed_ms = now_ms - last_ms;
+    if (elapsed_ms + 15U < BRAWL_IDLE_TIMEOUT_MS) {
+        uint32_t rem_ms = BRAWL_IDLE_TIMEOUT_MS - elapsed_ms;
+        if (zmk_display_is_initialized()) {
+            k_work_reschedule_for_queue(zmk_display_work_q(), &brawl_idle_work, K_MSEC(rem_ms));
+        }
+        return;
+    }
+
+    keylog_canvas_brawl_reset_idle();
+    keylog_widget_refresh(kw);
+}
+
 void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, bool dark_mode) {
     if (kw == NULL || kw->container == NULL || style >= KEYLOG_STYLE_COUNT) {
         return;
     }
 
     const struct keylog_style_spec *spec = &style_specs[style];
+    bool is_brawl = (style == KEYLOG_STYLE_CANVAS_BRAWL);
+    k_work_cancel_delayable(&brawl_idle_work);
+    active_brawl_widget = is_brawl ? kw : NULL;
+
     kw->style = style;
     kw->dark_mode = dark_mode;
     kw->visible = true;
     keylog_canvas_baby_set_active(style == KEYLOG_STYLE_CANVAS_DANCING_BABY);
+    keylog_canvas_brawl_set_active(is_brawl);
 
     apply_style_visuals(kw, spec);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
@@ -865,7 +937,12 @@ void keylog_widget_leave(struct keylog_widget *kw) {
 
     cancel_toast_timer(kw);
     stop_baby_timer(kw);
+    k_work_cancel_delayable(&brawl_idle_work);
+    if (active_brawl_widget == kw) {
+        active_brawl_widget = NULL;
+    }
     keylog_canvas_baby_set_active(false);
+    keylog_canvas_brawl_set_active(false);
     if (kw->toast_lbl != NULL) {
         lv_obj_add_flag(kw->toast_lbl, LV_OBJ_FLAG_HIDDEN);
     }
@@ -879,4 +956,14 @@ void keylog_widget_set_paused(struct keylog_widget *kw, bool paused) {
     }
     kw->anim_paused = paused;
     sync_baby_timer(kw);
+
+    if (kw->style == KEYLOG_STYLE_CANVAS_BRAWL) {
+        if (paused) {
+            /* Suppress pending SPI redraw while Mouse layer or ZMK IDLE is active. */
+            k_work_cancel_delayable(&brawl_idle_work);
+        } else if (kw->visible && !keylog_canvas_brawl_is_idle()) {
+            keylog_canvas_brawl_reset_idle();
+            keylog_widget_refresh(kw);
+        }
+    }
 }
