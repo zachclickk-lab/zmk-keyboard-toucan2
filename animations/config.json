@@ -17,6 +17,6 @@
     "contrast": 1.35,
     "brightness": 1.05,
     "frames": 16,
-    "invert": false
+    "invert": true
   }
 }

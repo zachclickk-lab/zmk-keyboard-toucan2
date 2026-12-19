@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /*
- * 10 keypress wall showcase styles (5 layouts x Light/Dark).
+ * 8 keypress wall showcase styles (4 layouts x Light/Dark).
  * Grouped cleanly so unwanted styles can be removed in a single edit.
  */
 enum keylog_style_id {
@@ -13,12 +13,10 @@ enum keylog_style_id {
     KEYLOG_STYLE_6X8_DARK,
     KEYLOG_STYLE_8X8_LIGHT,
     KEYLOG_STYLE_8X8_DARK,
-    KEYLOG_STYLE_6X12_LIGHT,
-    KEYLOG_STYLE_6X12_DARK,
-    KEYLOG_STYLE_4X6_LIGHT,
-    KEYLOG_STYLE_4X6_DARK,
-    KEYLOG_STYLE_SYM_LIGHT,
-    KEYLOG_STYLE_SYM_DARK,
+    KEYLOG_STYLE_6X8_SYM_LIGHT,
+    KEYLOG_STYLE_6X8_SYM_DARK,
+    KEYLOG_STYLE_6X12_SYM_LIGHT,
+    KEYLOG_STYLE_6X12_SYM_DARK,
     KEYLOG_STYLE_COUNT
 };
 

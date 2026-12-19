@@ -5,4 +5,3 @@
 
 LV_FONT_DECLARE(keylog_font_6x8);
 LV_FONT_DECLARE(keylog_font_6x12);
-LV_FONT_DECLARE(keylog_font_4x6);

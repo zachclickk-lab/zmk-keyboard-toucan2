@@ -174,12 +174,14 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_KEYLOG_6X8_DARK] = KEYLOG_PROFILE_ENTRY("kl_6x8_d", KEYLOG_STYLE_6X8_DARK),
     [SCREEN_PROFILE_KEYLOG_8X8_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_8x8_l", KEYLOG_STYLE_8X8_LIGHT),
     [SCREEN_PROFILE_KEYLOG_8X8_DARK] = KEYLOG_PROFILE_ENTRY("kl_8x8_d", KEYLOG_STYLE_8X8_DARK),
-    [SCREEN_PROFILE_KEYLOG_6X12_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_6x12_l", KEYLOG_STYLE_6X12_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_6X12_DARK] = KEYLOG_PROFILE_ENTRY("kl_6x12_d", KEYLOG_STYLE_6X12_DARK),
-    [SCREEN_PROFILE_KEYLOG_4X6_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_4x6_l", KEYLOG_STYLE_4X6_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_4X6_DARK] = KEYLOG_PROFILE_ENTRY("kl_4x6_d", KEYLOG_STYLE_4X6_DARK),
-    [SCREEN_PROFILE_KEYLOG_SYM_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_sym_l", KEYLOG_STYLE_SYM_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_SYM_DARK] = KEYLOG_PROFILE_ENTRY("kl_sym_d", KEYLOG_STYLE_SYM_DARK),
+    [SCREEN_PROFILE_KEYLOG_6X8_SYM_LIGHT] =
+        KEYLOG_PROFILE_ENTRY("kl_6x8_sym_l", KEYLOG_STYLE_6X8_SYM_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_6X8_SYM_DARK] =
+        KEYLOG_PROFILE_ENTRY("kl_6x8_sym_d", KEYLOG_STYLE_6X8_SYM_DARK),
+    [SCREEN_PROFILE_KEYLOG_6X12_SYM_LIGHT] =
+        KEYLOG_PROFILE_ENTRY("kl_6x12_sym_l", KEYLOG_STYLE_6X12_SYM_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_6X12_SYM_DARK] =
+        KEYLOG_PROFILE_ENTRY("kl_6x12_sym_d", KEYLOG_STYLE_6X12_SYM_DARK),
     /* --- End Keypress Wall Showcase --- */
 };
 
@@ -277,9 +279,9 @@ static void cycle_screen_work_cb(struct k_work *work) {
     }
 
     /*
-     * Unified cycle order:
+     * Unified cycle order (10 profiles total):
      *   Profile 0 (Status HUD) -> Profile 1 (GIF 0..N-1)
-     *   -> 10 Keypress Wall Showcase profiles -> Profile 0 (Status HUD).
+     *   -> 8 Keypress Wall Showcase profiles -> Profile 0 (Status HUD).
      */
     if (active_profile == SCREEN_PROFILE_ANIMATION &&
         (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {

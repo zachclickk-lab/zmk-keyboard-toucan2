@@ -14,17 +14,15 @@ enum nice_view_gem_profile_id {
     SCREEN_PROFILE_STATUS = 0,    /* Profile 1: Default WPM / Battery / Layer / BLE HUD */
     SCREEN_PROFILE_ANIMATION = 1, /* Profile 2: Full-screen 1-bit GIF animation(s) */
 
-    /* --- Keypress Wall Showcase (10 styles: 5 layouts x Light/Dark) --- */
+    /* --- Keypress Wall Showcase (8 styles: 4 layouts x Light/Dark) --- */
     SCREEN_PROFILE_KEYLOG_6X8_LIGHT,
     SCREEN_PROFILE_KEYLOG_6X8_DARK,
     SCREEN_PROFILE_KEYLOG_8X8_LIGHT,
     SCREEN_PROFILE_KEYLOG_8X8_DARK,
-    SCREEN_PROFILE_KEYLOG_6X12_LIGHT,
-    SCREEN_PROFILE_KEYLOG_6X12_DARK,
-    SCREEN_PROFILE_KEYLOG_4X6_LIGHT,
-    SCREEN_PROFILE_KEYLOG_4X6_DARK,
-    SCREEN_PROFILE_KEYLOG_SYM_LIGHT,
-    SCREEN_PROFILE_KEYLOG_SYM_DARK,
+    SCREEN_PROFILE_KEYLOG_6X8_SYM_LIGHT,
+    SCREEN_PROFILE_KEYLOG_6X8_SYM_DARK,
+    SCREEN_PROFILE_KEYLOG_6X12_SYM_LIGHT,
+    SCREEN_PROFILE_KEYLOG_6X12_SYM_DARK,
     /* --- End Keypress Wall Showcase --- */
 
     SCREEN_PROFILE_COUNT
