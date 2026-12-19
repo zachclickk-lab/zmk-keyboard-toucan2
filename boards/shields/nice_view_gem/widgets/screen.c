@@ -50,6 +50,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
 
+#define MOUSE_LAYER_INDEX         4U   /* Layer 4 (MOUSE / "MOU") in config/toucan.keymap */
+#define GIF_MIN_FRAME_INTERVAL_MS 140U /* ~7 FPS cap to prevent Sharp MIP SPI bus saturation */
+
 /* Active screen profile and custom GIF animation state (managed on display work queue). */
 static uint8_t active_profile =
     (CONFIG_NICE_VIEW_GEM_DEFAULT_PROFILE < SCREEN_PROFILE_COUNT)
@@ -57,7 +60,12 @@ static uint8_t active_profile =
         : SCREEN_PROFILE_STATUS;
 static uint8_t active_anim_idx = 0;
 static bool is_anim_paused = false;
+static bool is_mouse_layer_active = false;
 static bool theme_dark = false; /* Runtime theme for typing profiles; resets to Light on boot */
+
+static bool is_animation_playback_paused(void) {
+    return is_anim_paused || is_mouse_layer_active;
+}
 
 #if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
 static lv_timer_t *anim_cycle_timer = NULL;
@@ -99,16 +107,22 @@ static void configure_widget_animation(struct zmk_widget_screen *widget) {
     }
 
     const struct custom_anim_entry *entry = &custom_anims[active_anim_idx];
+    uint32_t min_duration_ms = (uint32_t)entry->frame_count * GIF_MIN_FRAME_INTERVAL_MS;
+    uint32_t duration_ms = CONFIG_NICE_VIEW_GEM_ANIMATION_MS;
+    if (duration_ms < min_duration_ms) {
+        duration_ms = min_duration_ms;
+    }
+
     lv_anim_del(widget->anim_obj, NULL);
 
     lv_obj_set_size(widget->anim_obj, entry->width, entry->height);
     lv_obj_align(widget->anim_obj, LV_ALIGN_CENTER, 0, 0);
     lv_animimg_set_src(widget->anim_obj, entry->frames, entry->frame_count);
     lv_img_set_src(widget->anim_obj, entry->frames[0]);
-    lv_animimg_set_duration(widget->anim_obj, CONFIG_NICE_VIEW_GEM_ANIMATION_MS);
+    lv_animimg_set_duration(widget->anim_obj, duration_ms);
     lv_animimg_set_repeat_count(widget->anim_obj, LV_ANIM_REPEAT_INFINITE);
 
-    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_anim_paused &&
+    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_animation_playback_paused() &&
         !is_sleep_screen_active() && entry->frame_count > 1) {
         lv_animimg_start(widget->anim_obj);
     }
@@ -133,6 +147,7 @@ static void anim_profile_on_leave(struct zmk_widget_screen *widget) {
 
 static void keylog_profile_on_enter(struct zmk_widget_screen *widget, uint8_t style) {
     keylog_widget_enter(&widget->keylog, (enum keylog_style_id)style, theme_dark);
+    keylog_widget_set_paused(&widget->keylog, is_animation_playback_paused());
 }
 
 static void keylog_profile_on_leave(struct zmk_widget_screen *widget) {
@@ -197,7 +212,7 @@ static void sync_cycle_timer_state(void) {
     if (anim_cycle_timer == NULL) {
         return;
     }
-    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_anim_paused &&
+    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_animation_playback_paused() &&
         !is_sleep_screen_active()) {
         lv_timer_resume(anim_cycle_timer);
     } else {
@@ -271,7 +286,7 @@ void next_custom_animation(void) {
 #if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
 static void anim_cycle_timer_cb(lv_timer_t *timer) {
     ARG_UNUSED(timer);
-    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_anim_paused &&
+    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_animation_playback_paused() &&
         !is_sleep_screen_active()) {
         next_custom_animation();
     }
@@ -455,8 +470,31 @@ ZMK_DISPLAY_WIDGET_LISTENER(widget_battery_peripheral_status,
 ZMK_SUBSCRIPTION(widget_battery_peripheral_status, zmk_peripheral_battery_state_changed);
 
 /**
- * Layer status
+ * Layer status (also auto-pauses GIF playback while Mouse layer is active)
  **/
+static void sync_mouse_layer_pause_state(bool mouse_active) {
+    if (is_mouse_layer_active == mouse_active) {
+        return;
+    }
+    is_mouse_layer_active = mouse_active;
+    bool paused = is_animation_playback_paused();
+
+    struct zmk_widget_screen *widget;
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+        if (widget->anim_obj != NULL) {
+            if (paused) {
+                lv_anim_del(widget->anim_obj, NULL);
+            } else if (active_profile == SCREEN_PROFILE_ANIMATION &&
+                       !is_sleep_screen_active() &&
+                       custom_anims[active_anim_idx].frame_count > 1) {
+                lv_animimg_start(widget->anim_obj);
+            }
+        }
+        keylog_widget_set_paused(&widget->keylog, paused);
+    }
+    sync_cycle_timer_state();
+}
+
 static void set_layer_status(struct zmk_widget_screen *widget, struct layer_status_state state) {
     ARG_UNUSED(state);
     widget->state.layer_index = zmk_keymap_highest_layer_active();
@@ -464,6 +502,8 @@ static void set_layer_status(struct zmk_widget_screen *widget, struct layer_stat
 }
 
 static void layer_status_update_cb(struct layer_status_state state) {
+    sync_mouse_layer_pause_state(zmk_keymap_layer_active(MOUSE_LAYER_INDEX));
+
     struct zmk_widget_screen *widget;
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_layer_status(widget, state); }
 }
@@ -556,10 +596,11 @@ static void activity_display_work_cb(struct k_work *work) {
 #endif
 
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
-            keylog_widget_set_paused(&widget->keylog, false);
+            keylog_widget_set_paused(&widget->keylog, is_animation_playback_paused());
             if (was_sleeping) {
                 apply_active_profile_to_widget(widget);
-            } else if (active_profile == SCREEN_PROFILE_ANIMATION) {
+            } else if (active_profile == SCREEN_PROFILE_ANIMATION &&
+                       !is_animation_playback_paused()) {
                 configure_widget_animation(widget);
             }
         }

@@ -50,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 PREVIEW_UPSCALE = 4
+MIN_FRAME_INTERVAL_MS = 140  # ~7 FPS cap to prevent Sharp MIP SPI bus saturation
 
 
 def sanitize_c_ident(stem: str, index: int) -> str:
@@ -435,7 +436,10 @@ def main() -> int:
             preview_frames.append(bits_to_preview_image(bits))
 
         preview_out = PREVIEW_DIR / f"{gif_path.stem}_preview.gif"
-        preview_duration = max(60, src_avg_ms if len(raw_frames) <= cfg["frames"] else int(2000 / len(preview_frames)))
+        preview_duration = max(
+            MIN_FRAME_INTERVAL_MS,
+            src_avg_ms if len(raw_frames) <= cfg["frames"] else int(2000 / len(preview_frames)),
+        )
         preview_frames[0].save(
             preview_out,
             save_all=True,

@@ -30,8 +30,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define KEYLOG_MAX_CELLS     (24U * 21U) /* 504 cells (6x8 mode) */
 #define KEYLOG_WALL_BUF_SIZE 1600U       /* UTF-8 worst-case + newlines + NUL */
 #define KEYLOG_CURSOR_BUF_SZ 16U
-#define KEYLOG_TOAST_MS      1000U
-#define KEYLOG_DELTA_MAX_MS  9999U
+#define KEYLOG_TOAST_MS            1000U
+#define KEYLOG_DELTA_MAX_MS        9999U
+#define BABY_MIN_FRAME_INTERVAL_MS 140U /* ~7 FPS cap to prevent Sharp MIP SPI bus saturation */
 
 #define MOD_MASK_SHIFT (MOD_LSFT | MOD_RSFT)
 
@@ -599,7 +600,10 @@ static void sync_baby_timer(struct keylog_widget *kw) {
 
     if (should_run) {
         if (kw->baby_timer == NULL) {
-            kw->baby_timer = lv_timer_create(baby_timer_cb, DANCING_BABY_FRAME_MS, kw);
+            uint32_t period_ms = (DANCING_BABY_FRAME_MS < BABY_MIN_FRAME_INTERVAL_MS)
+                                     ? BABY_MIN_FRAME_INTERVAL_MS
+                                     : DANCING_BABY_FRAME_MS;
+            kw->baby_timer = lv_timer_create(baby_timer_cb, period_ms, kw);
         }
     } else if (kw != NULL) {
         stop_baby_timer(kw);
