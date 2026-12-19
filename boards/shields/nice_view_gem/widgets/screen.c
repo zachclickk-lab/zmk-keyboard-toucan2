@@ -44,6 +44,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #endif
 
 #include "../assets/custom_animations.h"
+#include "keylog.h"
 #include "screen.h"
 #include "sleep.h"
 
@@ -67,14 +68,16 @@ static int64_t last_anim_cycle_ms = 0;
  *
  * - Canvas-based profiles set `.uses_canvas = true` and implement `.draw_canvas`
  *   to render onto `widget->canvas` (144x168).
- * - Widget-based profiles (such as full-screen `lv_animimg`) set `.uses_canvas = false`
- *   and use `.on_enter` / `.on_leave` to show, start, pause, or hide their LVGL objects.
+ * - Widget-based profiles set `.uses_canvas = false` and use `.on_enter` / `.on_leave`
+ *   to show, start, pause, or hide their LVGL objects.
  **/
 struct screen_profile_ops {
     const char *name;
     bool uses_canvas;
+    bool is_keylog;
+    uint8_t keylog_style;
     void (*draw_canvas)(lv_obj_t *canvas, const struct status_state *state);
-    void (*on_enter)(struct zmk_widget_screen *widget);
+    void (*on_enter)(struct zmk_widget_screen *widget, uint8_t param);
     void (*on_leave)(struct zmk_widget_screen *widget);
 };
 
@@ -110,7 +113,8 @@ static void configure_widget_animation(struct zmk_widget_screen *widget) {
     }
 }
 
-static void anim_profile_on_enter(struct zmk_widget_screen *widget) {
+static void anim_profile_on_enter(struct zmk_widget_screen *widget, uint8_t param) {
+    ARG_UNUSED(param);
     if (widget->anim_obj == NULL) {
         return;
     }
@@ -126,10 +130,31 @@ static void anim_profile_on_leave(struct zmk_widget_screen *widget) {
     lv_obj_add_flag(widget->anim_obj, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void keylog_profile_on_enter(struct zmk_widget_screen *widget, uint8_t style) {
+    keylog_widget_enter(&widget->keylog, (enum keylog_style_id)style);
+}
+
+static void keylog_profile_on_leave(struct zmk_widget_screen *widget) {
+    keylog_widget_leave(&widget->keylog);
+}
+
+#define KEYLOG_PROFILE_ENTRY(_name, _style)                                                        \
+    {                                                                                              \
+        .name = (_name),                                                                           \
+        .uses_canvas = false,                                                                      \
+        .is_keylog = true,                                                                         \
+        .keylog_style = (uint8_t)(_style),                                                         \
+        .draw_canvas = NULL,                                                                       \
+        .on_enter = keylog_profile_on_enter,                                                       \
+        .on_leave = keylog_profile_on_leave,                                                       \
+    }
+
 static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_STATUS] = {
         .name = "status",
         .uses_canvas = true,
+        .is_keylog = false,
+        .keylog_style = 0,
         .draw_canvas = draw_status_profile_canvas,
         .on_enter = NULL,
         .on_leave = NULL,
@@ -137,11 +162,25 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_ANIMATION] = {
         .name = "animation",
         .uses_canvas = false,
+        .is_keylog = false,
+        .keylog_style = 0,
         .draw_canvas = NULL,
         .on_enter = anim_profile_on_enter,
         .on_leave = anim_profile_on_leave,
     },
-    /* Add future custom screen profiles here (matching enum nice_view_gem_profile_id). */
+
+    /* --- Keypress Wall Showcase (delete unwanted entries here & in screen.h) --- */
+    [SCREEN_PROFILE_KEYLOG_6X8_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_6x8_l", KEYLOG_STYLE_6X8_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_6X8_DARK] = KEYLOG_PROFILE_ENTRY("kl_6x8_d", KEYLOG_STYLE_6X8_DARK),
+    [SCREEN_PROFILE_KEYLOG_8X8_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_8x8_l", KEYLOG_STYLE_8X8_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_8X8_DARK] = KEYLOG_PROFILE_ENTRY("kl_8x8_d", KEYLOG_STYLE_8X8_DARK),
+    [SCREEN_PROFILE_KEYLOG_6X12_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_6x12_l", KEYLOG_STYLE_6X12_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_6X12_DARK] = KEYLOG_PROFILE_ENTRY("kl_6x12_d", KEYLOG_STYLE_6X12_DARK),
+    [SCREEN_PROFILE_KEYLOG_4X6_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_4x6_l", KEYLOG_STYLE_4X6_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_4X6_DARK] = KEYLOG_PROFILE_ENTRY("kl_4x6_d", KEYLOG_STYLE_4X6_DARK),
+    [SCREEN_PROFILE_KEYLOG_SYM_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_sym_l", KEYLOG_STYLE_SYM_LIGHT),
+    [SCREEN_PROFILE_KEYLOG_SYM_DARK] = KEYLOG_PROFILE_ENTRY("kl_sym_d", KEYLOG_STYLE_SYM_DARK),
+    /* --- End Keypress Wall Showcase --- */
 };
 
 static void sync_cycle_timer_state(void) {
@@ -178,23 +217,29 @@ static void draw_canvas_for_widget(struct zmk_widget_screen *widget) {
     ops->draw_canvas(widget->canvas, &widget->state);
 }
 
+static void hide_all_non_canvas_widgets(struct zmk_widget_screen *widget) {
+    anim_profile_on_leave(widget);
+    keylog_profile_on_leave(widget);
+}
+
 static void apply_active_profile_to_widget(struct zmk_widget_screen *widget) {
     if (is_sleep_screen_active()) {
-        anim_profile_on_leave(widget);
+        hide_all_non_canvas_widgets(widget);
         lv_obj_clear_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
         draw_canvas_for_widget(widget);
         return;
     }
 
     const struct screen_profile_ops *ops = &screen_profiles[active_profile];
+    hide_all_non_canvas_widgets(widget);
+
     if (ops->uses_canvas) {
-        anim_profile_on_leave(widget);
         lv_obj_clear_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
         draw_canvas_for_widget(widget);
     } else {
         lv_obj_add_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
         if (ops->on_enter != NULL) {
-            ops->on_enter(widget);
+            ops->on_enter(widget, ops->keylog_style);
         }
     }
 }
@@ -233,21 +278,13 @@ static void cycle_screen_work_cb(struct k_work *work) {
 
     /*
      * Unified cycle order:
-     *   Profile 0 (Status HUD) -> Profile 1 (GIF 0 -> GIF 1 -> ... -> GIF N-1)
-     *   -> Future Profiles (if any) -> Profile 0 (Status HUD).
+     *   Profile 0 (Status HUD) -> Profile 1 (GIF 0..N-1)
+     *   -> 10 Keypress Wall Showcase profiles -> Profile 0 (Status HUD).
      */
     if (active_profile == SCREEN_PROFILE_ANIMATION &&
         (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {
         next_custom_animation();
         return;
-    }
-
-    const struct screen_profile_ops *prev_ops = &screen_profiles[active_profile];
-    struct zmk_widget_screen *widget;
-    if (prev_ops->on_leave != NULL) {
-        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
-            prev_ops->on_leave(widget);
-        }
     }
 
     if (active_profile == SCREEN_PROFILE_ANIMATION) {
@@ -264,6 +301,7 @@ static void cycle_screen_work_cb(struct k_work *work) {
     }
 #endif
 
+    struct zmk_widget_screen *widget;
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
         apply_active_profile_to_widget(widget);
     }
@@ -275,6 +313,28 @@ K_WORK_DEFINE(cycle_screen_work, cycle_screen_work_cb);
 void nice_view_gem_next_screen_request(void) {
     if (zmk_display_is_initialized()) {
         k_work_submit_to_queue(zmk_display_work_q(), &cycle_screen_work);
+    }
+}
+
+/**
+ * Keylog live refresh dispatch (event-driven only; zero blinking timer)
+ **/
+static void keylog_refresh_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    if (is_sleep_screen_active() || !screen_profiles[active_profile].is_keylog) {
+        return;
+    }
+    struct zmk_widget_screen *widget;
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+        keylog_widget_refresh(&widget->keylog);
+    }
+}
+
+K_WORK_DEFINE(keylog_refresh_work, keylog_refresh_work_cb);
+
+static void on_keylog_history_updated(void) {
+    if (zmk_display_is_initialized()) {
+        k_work_submit_to_queue(zmk_display_work_q(), &keylog_refresh_work);
     }
 }
 
@@ -423,7 +483,7 @@ ZMK_SUBSCRIPTION(widget_output_status, zmk_ble_active_profile_changed);
 #endif
 
 /**
- * Activity state handling (battery protection: pause on IDLE/SLEEP, resume on ACTIVE)
+ * Activity state handling (battery protection + keylog privacy auto-wipe)
  **/
 static atomic_t pending_activity_state = ATOMIC_INIT(ZMK_ACTIVITY_ACTIVE);
 
@@ -434,9 +494,13 @@ static void activity_display_work_cb(struct k_work *work) {
 
     if (state == ZMK_ACTIVITY_IDLE) {
         is_anim_paused = true;
+        keylog_history_clear();
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
             if (widget->anim_obj != NULL) {
                 lv_anim_del(widget->anim_obj, NULL);
+            }
+            if (screen_profiles[active_profile].is_keylog) {
+                keylog_widget_refresh(&widget->keylog);
             }
         }
         sync_cycle_timer_state();
@@ -483,6 +547,7 @@ static int display_activity_event_handler(const zmk_event_t *eh) {
 
     case ZMK_ACTIVITY_SLEEP: {
         is_anim_paused = true;
+        keylog_history_clear();
         set_sleep_screen_active(true);
         sync_cycle_timer_state();
 
@@ -552,6 +617,9 @@ int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
     lv_obj_set_style_pad_all(widget->anim_obj, 0, LV_PART_MAIN);
     lv_obj_set_style_border_width(widget->anim_obj, 0, LV_PART_MAIN);
     configure_widget_animation(widget);
+
+    keylog_widget_init(&widget->keylog, widget->obj);
+    keylog_set_notify_cb(on_keylog_history_updated);
 
     sys_slist_append(&widgets, &widget->node);
 
