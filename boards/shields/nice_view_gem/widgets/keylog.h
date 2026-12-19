@@ -5,7 +5,35 @@
 #include <stdint.h>
 
 /*
- * 8 keypress wall showcase styles (4 layouts x Light/Dark).
+ * Keystroke token types recorded in the shared 512-event ring buffer.
+ */
+enum keylog_token_kind {
+    KEYLOG_TOK_CHAR = 0,
+    KEYLOG_TOK_SPACE,
+    KEYLOG_TOK_ENTER,
+    KEYLOG_TOK_BSPC,
+    KEYLOG_TOK_TAB,
+    KEYLOG_TOK_ESC,
+    KEYLOG_TOK_DEL,
+    KEYLOG_TOK_CTRL,
+    KEYLOG_TOK_ALT,
+    KEYLOG_TOK_GUI,
+    KEYLOG_TOK_UP,
+    KEYLOG_TOK_DOWN,
+    KEYLOG_TOK_LEFT,
+    KEYLOG_TOK_RIGHT,
+};
+
+struct keylog_event {
+    uint8_t kind;
+    char ch;
+    uint16_t delta_ms;
+    bool struck;
+};
+
+/*
+ * 8 keypress wall showcase styles (4 layouts x Light/Dark) +
+ * 6 experimental live-typing 1-bit canvas styles.
  * Grouped cleanly so unwanted styles can be removed in a single edit.
  */
 enum keylog_style_id {
@@ -17,6 +45,15 @@ enum keylog_style_id {
     KEYLOG_STYLE_6X8_SYM_DARK,
     KEYLOG_STYLE_6X12_SYM_LIGHT,
     KEYLOG_STYLE_6X12_SYM_DARK,
+
+    /* Experimental 1-bit canvas styles (shared 144x168 1-bit buffer) */
+    KEYLOG_STYLE_CANVAS_BADGES,
+    KEYLOG_STYLE_CANVAS_RECEDE,
+    KEYLOG_STYLE_CANVAS_CAD_HERO,
+    KEYLOG_STYLE_CANVAS_CADENCE,
+    KEYLOG_STYLE_CANVAS_RECEIPT,
+    KEYLOG_STYLE_CANVAS_RAIN,
+
     KEYLOG_STYLE_COUNT
 };
 
@@ -24,6 +61,7 @@ struct keylog_widget {
     lv_obj_t *container;
     lv_obj_t *wall_lbl;
     lv_obj_t *cursor_lbl;
+    lv_obj_t *canvas;
     lv_obj_t *toast_lbl;
     lv_timer_t *toast_timer;
     enum keylog_style_id style;
@@ -48,3 +86,10 @@ void keylog_history_clear(void);
 /* Register a callback invoked (from system work queue) when a new key is logged. */
 typedef void (*keylog_notify_cb_t)(void);
 void keylog_set_notify_cb(keylog_notify_cb_t cb);
+
+/* Thread-safe read accessors for the shared keystroke ring buffer (used by keylog_canvas). */
+void keylog_ring_lock(void);
+void keylog_ring_unlock(void);
+uint16_t keylog_ring_count_locked(void);
+const struct keylog_event *keylog_ring_get_oldest_locked(uint16_t idx);
+const struct keylog_event *keylog_ring_get_newest_locked(uint16_t rev_idx);

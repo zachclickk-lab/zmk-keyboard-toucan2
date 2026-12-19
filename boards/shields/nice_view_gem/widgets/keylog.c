@@ -20,6 +20,7 @@
 
 #include "../assets/keylog_fonts.h"
 #include "keylog.h"
+#include "keylog_canvas.h"
 #include "util.h"
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -29,30 +30,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define KEYLOG_WALL_BUF_SIZE 1600U       /* UTF-8 worst-case + newlines + NUL */
 #define KEYLOG_CURSOR_BUF_SZ 16U
 #define KEYLOG_TOAST_MS      1000U
+#define KEYLOG_DELTA_MAX_MS  9999U
 
 #define MOD_MASK_SHIFT (MOD_LSFT | MOD_RSFT)
-
-enum keylog_token_kind {
-    KEYLOG_TOK_CHAR = 0,
-    KEYLOG_TOK_SPACE,
-    KEYLOG_TOK_ENTER,
-    KEYLOG_TOK_BSPC,
-    KEYLOG_TOK_TAB,
-    KEYLOG_TOK_ESC,
-    KEYLOG_TOK_DEL,
-    KEYLOG_TOK_CTRL,
-    KEYLOG_TOK_ALT,
-    KEYLOG_TOK_GUI,
-    KEYLOG_TOK_UP,
-    KEYLOG_TOK_DOWN,
-    KEYLOG_TOK_LEFT,
-    KEYLOG_TOK_RIGHT,
-};
-
-struct keylog_event {
-    uint8_t kind;
-    char ch;
-};
 
 struct keylog_style_spec {
     const lv_font_t *font;
@@ -67,6 +47,7 @@ struct keylog_style_spec {
     bool bordered;
     bool symbolic;
     bool dark_mode;
+    bool is_canvas;
 };
 
 static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
@@ -185,13 +166,45 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .symbolic = true,
         .dark_mode = true,
     },
+    [KEYLOG_STYLE_CANVAS_BADGES] = {
+        .toast_text = "BADGES",
+        .dark_mode = false,
+        .is_canvas = true,
+    },
+    [KEYLOG_STYLE_CANVAS_RECEDE] = {
+        .toast_text = "RECEDE",
+        .dark_mode = false,
+        .is_canvas = true,
+    },
+    [KEYLOG_STYLE_CANVAS_CAD_HERO] = {
+        .toast_text = "CAD HERO",
+        .dark_mode = false,
+        .is_canvas = true,
+    },
+    [KEYLOG_STYLE_CANVAS_CADENCE] = {
+        .toast_text = "CADENCE",
+        .dark_mode = false,
+        .is_canvas = true,
+    },
+    [KEYLOG_STYLE_CANVAS_RECEIPT] = {
+        .toast_text = "RECEIPT",
+        .dark_mode = false,
+        .is_canvas = true,
+    },
+    [KEYLOG_STYLE_CANVAS_RAIN] = {
+        .toast_text = "RAIN",
+        .dark_mode = false,
+        .is_canvas = true,
+    },
 };
 
-/* Shared static keystroke history ring buffer (1024 B SRAM). */
+/* Shared static keystroke history ring buffer (512 events). */
 K_MUTEX_DEFINE(keylog_mutex);
 static struct keylog_event ring_buf[KEYLOG_RING_CAPACITY];
 static uint16_t ring_head = 0;  /* Next write index */
 static uint16_t ring_count = 0; /* Valid entries [0..KEYLOG_RING_CAPACITY] */
+static int64_t last_event_uptime_ms = 0;
+static bool has_last_event_uptime = false;
 static keylog_notify_cb_t notify_cb = NULL;
 
 /* Tracks standalone non-shift modifier tap vs hold-chord so chords don't spam CTL/ALT/GUI. */
@@ -203,9 +216,41 @@ static char wall_text_buf[KEYLOG_WALL_BUF_SIZE];
 static char cursor_text_buf[KEYLOG_CURSOR_BUF_SZ];
 
 static void ring_push(uint8_t kind, char ch) {
+    int64_t now_ms = k_uptime_get();
+
     k_mutex_lock(&keylog_mutex, K_FOREVER);
+
+    uint16_t delta_ms = 0;
+    if (has_last_event_uptime) {
+        int64_t diff = now_ms - last_event_uptime_ms;
+        if (diff < 0) {
+            diff = 0;
+        } else if (diff > (int64_t)KEYLOG_DELTA_MAX_MS) {
+            diff = (int64_t)KEYLOG_DELTA_MAX_MS;
+        }
+        delta_ms = (uint16_t)diff;
+    }
+    last_event_uptime_ms = now_ms;
+    has_last_event_uptime = true;
+
+    /* For Typewriter Tape + Strikethrough: Backspace strikes the most recent unstruck char. */
+    if (kind == KEYLOG_TOK_BSPC && ring_count > 0U) {
+        uint16_t remaining = ring_count;
+        uint16_t idx = ring_head;
+        while (remaining > 0U) {
+            idx = (uint16_t)((idx + KEYLOG_RING_CAPACITY - 1U) % KEYLOG_RING_CAPACITY);
+            remaining--;
+            if (ring_buf[idx].kind == KEYLOG_TOK_CHAR && !ring_buf[idx].struck) {
+                ring_buf[idx].struck = true;
+                break;
+            }
+        }
+    }
+
     ring_buf[ring_head].kind = kind;
     ring_buf[ring_head].ch = ch;
+    ring_buf[ring_head].delta_ms = delta_ms;
+    ring_buf[ring_head].struck = false;
     ring_head = (uint16_t)((ring_head + 1U) % KEYLOG_RING_CAPACITY);
     if (ring_count < KEYLOG_RING_CAPACITY) {
         ring_count++;
@@ -223,6 +268,8 @@ void keylog_history_clear(void) {
     memset(ring_buf, 0, sizeof(ring_buf));
     ring_head = 0;
     ring_count = 0;
+    last_event_uptime_ms = 0;
+    has_last_event_uptime = false;
     k_mutex_unlock(&keylog_mutex);
     pending_mod_kc = 0;
 }
@@ -231,6 +278,31 @@ void keylog_set_notify_cb(keylog_notify_cb_t cb) {
     k_mutex_lock(&keylog_mutex, K_FOREVER);
     notify_cb = cb;
     k_mutex_unlock(&keylog_mutex);
+}
+
+void keylog_ring_lock(void) {
+    k_mutex_lock(&keylog_mutex, K_FOREVER);
+}
+
+void keylog_ring_unlock(void) {
+    k_mutex_unlock(&keylog_mutex);
+}
+
+uint16_t keylog_ring_count_locked(void) {
+    return ring_count;
+}
+
+const struct keylog_event *keylog_ring_get_oldest_locked(uint16_t idx) {
+    uint16_t oldest = (uint16_t)((ring_head + KEYLOG_RING_CAPACITY - ring_count) %
+                                 KEYLOG_RING_CAPACITY);
+    uint16_t pos = (uint16_t)((oldest + idx) % KEYLOG_RING_CAPACITY);
+    return &ring_buf[pos];
+}
+
+const struct keylog_event *keylog_ring_get_newest_locked(uint16_t rev_idx) {
+    uint16_t pos = (uint16_t)((ring_head + KEYLOG_RING_CAPACITY - 1U - rev_idx) %
+                              KEYLOG_RING_CAPACITY);
+    return &ring_buf[pos];
 }
 
 static bool hid_to_event(uint32_t kc, bool shifted, struct keylog_event *out) {
@@ -573,31 +645,46 @@ static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_st
     lv_obj_set_style_bg_color(kw->container, bg, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
 
-    if (spec->bordered) {
-        lv_obj_set_style_border_color(kw->container, fg, LV_PART_MAIN);
-        lv_obj_set_style_border_width(kw->container, 1, LV_PART_MAIN);
-        lv_obj_set_style_border_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
-    } else {
+    if (spec->is_canvas) {
         lv_obj_set_style_border_width(kw->container, 0, LV_PART_MAIN);
+        lv_obj_add_flag(kw->wall_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(kw->cursor_lbl, LV_OBJ_FLAG_HIDDEN);
+        if (kw->canvas != NULL) {
+            lv_obj_clear_flag(kw->canvas, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        if (kw->canvas != NULL) {
+            lv_obj_add_flag(kw->canvas, LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_obj_clear_flag(kw->wall_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(kw->cursor_lbl, LV_OBJ_FLAG_HIDDEN);
+
+        if (spec->bordered) {
+            lv_obj_set_style_border_color(kw->container, fg, LV_PART_MAIN);
+            lv_obj_set_style_border_width(kw->container, 1, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
+        } else {
+            lv_obj_set_style_border_width(kw->container, 0, LV_PART_MAIN);
+        }
+
+        lv_coord_t grid_w = (lv_coord_t)spec->cols * spec->char_w;
+        lv_coord_t grid_h = (lv_coord_t)spec->rows * spec->line_pitch;
+
+        lv_obj_set_pos(kw->wall_lbl, spec->grid_x, spec->grid_y);
+        lv_obj_set_size(kw->wall_lbl, grid_w, grid_h);
+        lv_obj_set_style_text_font(kw->wall_lbl, spec->font, LV_PART_MAIN);
+        lv_obj_set_style_text_color(kw->wall_lbl, fg, LV_PART_MAIN);
+        lv_obj_set_style_text_line_space(kw->wall_lbl, spec->line_space, LV_PART_MAIN);
+        lv_obj_set_style_text_letter_space(kw->wall_lbl, 0, LV_PART_MAIN);
+
+        /* Inverted bottom-right cursor overlay (swapped fg/bg, solid opaque). */
+        lv_obj_set_style_text_font(kw->cursor_lbl, spec->font, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(kw->cursor_lbl, fg, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(kw->cursor_lbl, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_text_color(kw->cursor_lbl, bg, LV_PART_MAIN);
+        lv_obj_set_style_text_line_space(kw->cursor_lbl, spec->line_space, LV_PART_MAIN);
+        lv_obj_set_style_text_letter_space(kw->cursor_lbl, 0, LV_PART_MAIN);
     }
-
-    lv_coord_t grid_w = (lv_coord_t)spec->cols * spec->char_w;
-    lv_coord_t grid_h = (lv_coord_t)spec->rows * spec->line_pitch;
-
-    lv_obj_set_pos(kw->wall_lbl, spec->grid_x, spec->grid_y);
-    lv_obj_set_size(kw->wall_lbl, grid_w, grid_h);
-    lv_obj_set_style_text_font(kw->wall_lbl, spec->font, LV_PART_MAIN);
-    lv_obj_set_style_text_color(kw->wall_lbl, fg, LV_PART_MAIN);
-    lv_obj_set_style_text_line_space(kw->wall_lbl, spec->line_space, LV_PART_MAIN);
-    lv_obj_set_style_text_letter_space(kw->wall_lbl, 0, LV_PART_MAIN);
-
-    /* Inverted bottom-right cursor overlay (swapped fg/bg, solid opaque). */
-    lv_obj_set_style_text_font(kw->cursor_lbl, spec->font, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(kw->cursor_lbl, fg, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(kw->cursor_lbl, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_text_color(kw->cursor_lbl, bg, LV_PART_MAIN);
-    lv_obj_set_style_text_line_space(kw->cursor_lbl, spec->line_space, LV_PART_MAIN);
-    lv_obj_set_style_text_letter_space(kw->cursor_lbl, 0, LV_PART_MAIN);
 
     /* High-contrast 1-second profile toast pill. */
     lv_obj_set_style_bg_color(kw->toast_lbl, fg, LV_PART_MAIN);
@@ -627,6 +714,8 @@ void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent) {
     lv_label_set_long_mode(kw->cursor_lbl, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_pad_all(kw->cursor_lbl, 0, LV_PART_MAIN);
 
+    kw->canvas = keylog_canvas_create(kw->container);
+
     kw->toast_lbl = lv_label_create(kw->container);
     lv_obj_set_style_text_font(kw->toast_lbl, &keylog_font_6x8, LV_PART_MAIN);
     lv_obj_set_style_pad_left(kw->toast_lbl, 3, LV_PART_MAIN);
@@ -646,6 +735,10 @@ void keylog_widget_refresh(struct keylog_widget *kw) {
     }
 
     const struct keylog_style_spec *spec = &style_specs[kw->style];
+    if (spec->is_canvas) {
+        keylog_canvas_render(kw->canvas, kw->style, spec->dark_mode);
+        return;
+    }
     const uint16_t total_cells = (uint16_t)spec->cols * spec->rows;
 
     uint16_t write_pos = total_cells;

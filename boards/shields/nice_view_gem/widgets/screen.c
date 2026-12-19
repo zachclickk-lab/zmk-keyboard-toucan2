@@ -183,6 +183,18 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_KEYLOG_6X12_SYM_DARK] =
         KEYLOG_PROFILE_ENTRY("kl_6x12_sym_d", KEYLOG_STYLE_6X12_SYM_DARK),
     /* --- End Keypress Wall Showcase --- */
+
+    /* --- Experimental 1-Bit Canvas Showcase (6 styles, shared buffer) --- */
+    [SCREEN_PROFILE_CANVAS_BADGES] = KEYLOG_PROFILE_ENTRY("cv_badges", KEYLOG_STYLE_CANVAS_BADGES),
+    [SCREEN_PROFILE_CANVAS_RECEDE] = KEYLOG_PROFILE_ENTRY("cv_recede", KEYLOG_STYLE_CANVAS_RECEDE),
+    [SCREEN_PROFILE_CANVAS_CAD_HERO] =
+        KEYLOG_PROFILE_ENTRY("cv_cad_hero", KEYLOG_STYLE_CANVAS_CAD_HERO),
+    [SCREEN_PROFILE_CANVAS_CADENCE] =
+        KEYLOG_PROFILE_ENTRY("cv_cadence", KEYLOG_STYLE_CANVAS_CADENCE),
+    [SCREEN_PROFILE_CANVAS_RECEIPT] =
+        KEYLOG_PROFILE_ENTRY("cv_receipt", KEYLOG_STYLE_CANVAS_RECEIPT),
+    [SCREEN_PROFILE_CANVAS_RAIN] = KEYLOG_PROFILE_ENTRY("cv_rain", KEYLOG_STYLE_CANVAS_RAIN),
+    /* --- End Experimental 1-Bit Canvas Showcase --- */
 };
 
 static void sync_cycle_timer_state(void) {
@@ -279,9 +291,10 @@ static void cycle_screen_work_cb(struct k_work *work) {
     }
 
     /*
-     * Unified cycle order (10 profiles total):
+     * Unified cycle order (16 profiles total):
      *   Profile 0 (Status HUD) -> Profile 1 (GIF 0..N-1)
-     *   -> 8 Keypress Wall Showcase profiles -> Profile 0 (Status HUD).
+     *   -> 8 Keypress Wall Showcase profiles
+     *   -> 6 Experimental 1-Bit Canvas profiles -> Profile 0 (Status HUD).
      */
     if (active_profile == SCREEN_PROFILE_ANIMATION &&
         (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {
