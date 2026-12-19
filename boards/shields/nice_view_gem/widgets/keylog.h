@@ -32,27 +32,21 @@ struct keylog_event {
 };
 
 /*
- * 8 keypress wall showcase styles (4 layouts x Light/Dark) +
- * 6 experimental live-typing 1-bit canvas styles.
- * Grouped cleanly so unwanted styles can be removed in a single edit.
+ * 4 keypress wall styles + 5 1-bit canvas styles (theme polarity is controlled
+ * dynamically at runtime via `theme_dark` / `&toggle_theme`).
  */
 enum keylog_style_id {
-    KEYLOG_STYLE_6X8_LIGHT = 0,
-    KEYLOG_STYLE_6X8_DARK,
-    KEYLOG_STYLE_8X8_LIGHT,
-    KEYLOG_STYLE_8X8_DARK,
-    KEYLOG_STYLE_6X8_SYM_LIGHT,
-    KEYLOG_STYLE_6X8_SYM_DARK,
-    KEYLOG_STYLE_6X12_SYM_LIGHT,
-    KEYLOG_STYLE_6X12_SYM_DARK,
+    KEYLOG_STYLE_6X8 = 0,
+    KEYLOG_STYLE_8X8,
+    KEYLOG_STYLE_6X8_SYM,
+    KEYLOG_STYLE_6X12_SYM,
 
-    /* Experimental 1-bit canvas styles (shared 144x168 1-bit buffer) */
+    /* 1-bit canvas styles (shared 144x168 1-bit buffer) */
     KEYLOG_STYLE_CANVAS_BADGES,
     KEYLOG_STYLE_CANVAS_RECEDE,
     KEYLOG_STYLE_CANVAS_CAD_HERO,
     KEYLOG_STYLE_CANVAS_CADENCE,
     KEYLOG_STYLE_CANVAS_RECEIPT,
-    KEYLOG_STYLE_CANVAS_RAIN,
 
     KEYLOG_STYLE_COUNT
 };
@@ -65,14 +59,18 @@ struct keylog_widget {
     lv_obj_t *toast_lbl;
     lv_timer_t *toast_timer;
     enum keylog_style_id style;
+    bool dark_mode;
     bool visible;
 };
 
 /* Initialize shared LVGL container (144x168) for keylog showcase profiles. */
 void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent);
 
-/* Show the keylog wall in the requested style (with 1-second profile toast). */
-void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style);
+/* Show the keylog wall in the requested style and theme (with 1-second profile toast). */
+void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, bool dark_mode);
+
+/* Update runtime Light/Dark polarity on an active keylog wall (optionally showing toast). */
+void keylog_widget_set_theme(struct keylog_widget *kw, bool dark_mode, bool show_toast);
 
 /* Hide the keylog wall and cancel any active toast timer. */
 void keylog_widget_leave(struct keylog_widget *kw);

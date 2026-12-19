@@ -46,14 +46,13 @@ struct keylog_style_spec {
     uint8_t grid_y;
     bool bordered;
     bool symbolic;
-    bool dark_mode;
     bool is_canvas;
 };
 
 static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
-    [KEYLOG_STYLE_6X8_LIGHT] = {
+    [KEYLOG_STYLE_6X8] = {
         .font = &keylog_font_6x8,
-        .toast_text = "6x8 LIGHT",
+        .toast_text = "6x8",
         .cols = 24,
         .rows = 21,
         .char_w = 6,
@@ -63,25 +62,10 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .grid_y = 0,
         .bordered = false,
         .symbolic = false,
-        .dark_mode = false,
     },
-    [KEYLOG_STYLE_6X8_DARK] = {
-        .font = &keylog_font_6x8,
-        .toast_text = "6x8 DARK",
-        .cols = 24,
-        .rows = 21,
-        .char_w = 6,
-        .line_pitch = 8,
-        .line_space = 0,
-        .grid_x = 0,
-        .grid_y = 0,
-        .bordered = false,
-        .symbolic = false,
-        .dark_mode = true,
-    },
-    [KEYLOG_STYLE_8X8_LIGHT] = {
+    [KEYLOG_STYLE_8X8] = {
         .font = &lv_font_unscii_8,
-        .toast_text = "8x8 LIGHT",
+        .toast_text = "8x8",
         .cols = 18,
         .rows = 18,
         .char_w = 8,
@@ -92,25 +76,10 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .grid_y = 3,
         .bordered = false,
         .symbolic = false,
-        .dark_mode = false,
     },
-    [KEYLOG_STYLE_8X8_DARK] = {
-        .font = &lv_font_unscii_8,
-        .toast_text = "8x8 DARK",
-        .cols = 18,
-        .rows = 18,
-        .char_w = 8,
-        .line_pitch = 9,
-        .line_space = 0,
-        .grid_x = 0,
-        .grid_y = 3,
-        .bordered = false,
-        .symbolic = false,
-        .dark_mode = true,
-    },
-    [KEYLOG_STYLE_6X8_SYM_LIGHT] = {
+    [KEYLOG_STYLE_6X8_SYM] = {
         .font = &keylog_font_6x8,
-        .toast_text = "6x8 SYM L",
+        .toast_text = "6x8 SYM",
         .cols = 23,
         .rows = 20,
         .char_w = 6,
@@ -121,25 +90,10 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .grid_y = 3,
         .bordered = true,
         .symbolic = true,
-        .dark_mode = false,
     },
-    [KEYLOG_STYLE_6X8_SYM_DARK] = {
-        .font = &keylog_font_6x8,
-        .toast_text = "6x8 SYM D",
-        .cols = 23,
-        .rows = 20,
-        .char_w = 6,
-        .line_pitch = 8,
-        .line_space = 0,
-        .grid_x = 2,
-        .grid_y = 3,
-        .bordered = true,
-        .symbolic = true,
-        .dark_mode = true,
-    },
-    [KEYLOG_STYLE_6X12_SYM_LIGHT] = {
+    [KEYLOG_STYLE_6X12_SYM] = {
         .font = &keylog_font_6x12,
-        .toast_text = "6x12 SYM L",
+        .toast_text = "6x12 SYM",
         .cols = 23,
         .rows = 13,
         .char_w = 6,
@@ -150,50 +104,25 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .grid_y = 5,
         .bordered = true,
         .symbolic = true,
-        .dark_mode = false,
-    },
-    [KEYLOG_STYLE_6X12_SYM_DARK] = {
-        .font = &keylog_font_6x12,
-        .toast_text = "6x12 SYM D",
-        .cols = 23,
-        .rows = 13,
-        .char_w = 6,
-        .line_pitch = 12,
-        .line_space = 0,
-        .grid_x = 2,
-        .grid_y = 5,
-        .bordered = true,
-        .symbolic = true,
-        .dark_mode = true,
     },
     [KEYLOG_STYLE_CANVAS_BADGES] = {
         .toast_text = "BADGES",
-        .dark_mode = false,
         .is_canvas = true,
     },
     [KEYLOG_STYLE_CANVAS_RECEDE] = {
         .toast_text = "RECEDE",
-        .dark_mode = false,
         .is_canvas = true,
     },
     [KEYLOG_STYLE_CANVAS_CAD_HERO] = {
         .toast_text = "CAD HERO",
-        .dark_mode = false,
         .is_canvas = true,
     },
     [KEYLOG_STYLE_CANVAS_CADENCE] = {
         .toast_text = "CADENCE",
-        .dark_mode = false,
         .is_canvas = true,
     },
     [KEYLOG_STYLE_CANVAS_RECEIPT] = {
         .toast_text = "RECEIPT",
-        .dark_mode = false,
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_RAIN] = {
-        .toast_text = "RAIN",
-        .dark_mode = false,
         .is_canvas = true,
     },
 };
@@ -638,9 +567,23 @@ static void toast_timer_cb(lv_timer_t *timer) {
     }
 }
 
+static void show_toast(struct keylog_widget *kw, const char *text) {
+    if (kw == NULL || kw->toast_lbl == NULL || text == NULL) {
+        return;
+    }
+    cancel_toast_timer(kw);
+    lv_label_set_text_static(kw->toast_lbl, text);
+    lv_obj_clear_flag(kw->toast_lbl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(kw->toast_lbl);
+    kw->toast_timer = lv_timer_create(toast_timer_cb, KEYLOG_TOAST_MS, kw);
+    if (kw->toast_timer != NULL) {
+        lv_timer_set_repeat_count(kw->toast_timer, 1);
+    }
+}
+
 static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_style_spec *spec) {
-    lv_color_t bg = spec->dark_mode ? lv_color_black() : lv_color_white();
-    lv_color_t fg = spec->dark_mode ? lv_color_white() : lv_color_black();
+    lv_color_t bg = kw->dark_mode ? lv_color_black() : lv_color_white();
+    lv_color_t fg = kw->dark_mode ? lv_color_white() : lv_color_black();
 
     lv_obj_set_style_bg_color(kw->container, bg, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
@@ -736,7 +679,7 @@ void keylog_widget_refresh(struct keylog_widget *kw) {
 
     const struct keylog_style_spec *spec = &style_specs[kw->style];
     if (spec->is_canvas) {
-        keylog_canvas_render(kw->canvas, kw->style, spec->dark_mode);
+        keylog_canvas_render(kw->canvas, kw->style, kw->dark_mode);
         return;
     }
     const uint16_t total_cells = (uint16_t)spec->cols * spec->rows;
@@ -823,27 +766,32 @@ void keylog_widget_refresh(struct keylog_widget *kw) {
     lv_label_set_text_static(kw->cursor_lbl, cursor_text_buf);
 }
 
-void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style) {
+void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, bool dark_mode) {
     if (kw == NULL || kw->container == NULL || style >= KEYLOG_STYLE_COUNT) {
         return;
     }
 
     const struct keylog_style_spec *spec = &style_specs[style];
     kw->style = style;
+    kw->dark_mode = dark_mode;
     kw->visible = true;
 
     apply_style_visuals(kw, spec);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
     keylog_widget_refresh(kw);
+    show_toast(kw, spec->toast_text);
+}
 
-    /* Show 1-second one-shot profile toast pill (auto-deletes timer after firing). */
-    cancel_toast_timer(kw);
-    lv_label_set_text_static(kw->toast_lbl, spec->toast_text);
-    lv_obj_clear_flag(kw->toast_lbl, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(kw->toast_lbl);
-    kw->toast_timer = lv_timer_create(toast_timer_cb, KEYLOG_TOAST_MS, kw);
-    if (kw->toast_timer != NULL) {
-        lv_timer_set_repeat_count(kw->toast_timer, 1);
+void keylog_widget_set_theme(struct keylog_widget *kw, bool dark_mode, bool show_theme_toast) {
+    if (kw == NULL || kw->container == NULL || !kw->visible || kw->style >= KEYLOG_STYLE_COUNT) {
+        return;
+    }
+
+    kw->dark_mode = dark_mode;
+    apply_style_visuals(kw, &style_specs[kw->style]);
+    keylog_widget_refresh(kw);
+    if (show_theme_toast) {
+        show_toast(kw, dark_mode ? "DARK" : "LIGHT");
     }
 }
 

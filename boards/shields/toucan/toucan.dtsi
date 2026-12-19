@@ -102,6 +102,12 @@
             #binding-cells = <0>;
             display-name = "Next Screen";
         };
+
+        toggle_theme: behavior_toggle_theme {
+            compatible = "zmk,behavior-toggle-theme";
+            #binding-cells = <0>;
+            display-name = "Toggle Theme";
+        };
     };
 
     input_processors {

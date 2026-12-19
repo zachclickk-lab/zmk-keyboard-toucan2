@@ -57,6 +57,7 @@ static uint8_t active_profile =
         : SCREEN_PROFILE_STATUS;
 static uint8_t active_anim_idx = 0;
 static bool is_anim_paused = false;
+static bool theme_dark = false; /* Runtime theme for typing profiles; resets to Light on boot */
 
 #if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
 static lv_timer_t *anim_cycle_timer = NULL;
@@ -131,7 +132,7 @@ static void anim_profile_on_leave(struct zmk_widget_screen *widget) {
 }
 
 static void keylog_profile_on_enter(struct zmk_widget_screen *widget, uint8_t style) {
-    keylog_widget_enter(&widget->keylog, (enum keylog_style_id)style);
+    keylog_widget_enter(&widget->keylog, (enum keylog_style_id)style, theme_dark);
 }
 
 static void keylog_profile_on_leave(struct zmk_widget_screen *widget) {
@@ -170,21 +171,13 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     },
 
     /* --- Keypress Wall Showcase (delete unwanted entries here & in screen.h) --- */
-    [SCREEN_PROFILE_KEYLOG_6X8_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_6x8_l", KEYLOG_STYLE_6X8_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_6X8_DARK] = KEYLOG_PROFILE_ENTRY("kl_6x8_d", KEYLOG_STYLE_6X8_DARK),
-    [SCREEN_PROFILE_KEYLOG_8X8_LIGHT] = KEYLOG_PROFILE_ENTRY("kl_8x8_l", KEYLOG_STYLE_8X8_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_8X8_DARK] = KEYLOG_PROFILE_ENTRY("kl_8x8_d", KEYLOG_STYLE_8X8_DARK),
-    [SCREEN_PROFILE_KEYLOG_6X8_SYM_LIGHT] =
-        KEYLOG_PROFILE_ENTRY("kl_6x8_sym_l", KEYLOG_STYLE_6X8_SYM_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_6X8_SYM_DARK] =
-        KEYLOG_PROFILE_ENTRY("kl_6x8_sym_d", KEYLOG_STYLE_6X8_SYM_DARK),
-    [SCREEN_PROFILE_KEYLOG_6X12_SYM_LIGHT] =
-        KEYLOG_PROFILE_ENTRY("kl_6x12_sym_l", KEYLOG_STYLE_6X12_SYM_LIGHT),
-    [SCREEN_PROFILE_KEYLOG_6X12_SYM_DARK] =
-        KEYLOG_PROFILE_ENTRY("kl_6x12_sym_d", KEYLOG_STYLE_6X12_SYM_DARK),
+    [SCREEN_PROFILE_KEYLOG_6X8] = KEYLOG_PROFILE_ENTRY("kl_6x8", KEYLOG_STYLE_6X8),
+    [SCREEN_PROFILE_KEYLOG_8X8] = KEYLOG_PROFILE_ENTRY("kl_8x8", KEYLOG_STYLE_8X8),
+    [SCREEN_PROFILE_KEYLOG_6X8_SYM] = KEYLOG_PROFILE_ENTRY("kl_6x8_sym", KEYLOG_STYLE_6X8_SYM),
+    [SCREEN_PROFILE_KEYLOG_6X12_SYM] = KEYLOG_PROFILE_ENTRY("kl_6x12_sym", KEYLOG_STYLE_6X12_SYM),
     /* --- End Keypress Wall Showcase --- */
 
-    /* --- Experimental 1-Bit Canvas Showcase (6 styles, shared buffer) --- */
+    /* --- 1-Bit Canvas Showcase (5 styles, shared buffer) --- */
     [SCREEN_PROFILE_CANVAS_BADGES] = KEYLOG_PROFILE_ENTRY("cv_badges", KEYLOG_STYLE_CANVAS_BADGES),
     [SCREEN_PROFILE_CANVAS_RECEDE] = KEYLOG_PROFILE_ENTRY("cv_recede", KEYLOG_STYLE_CANVAS_RECEDE),
     [SCREEN_PROFILE_CANVAS_CAD_HERO] =
@@ -193,8 +186,7 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
         KEYLOG_PROFILE_ENTRY("cv_cadence", KEYLOG_STYLE_CANVAS_CADENCE),
     [SCREEN_PROFILE_CANVAS_RECEIPT] =
         KEYLOG_PROFILE_ENTRY("cv_receipt", KEYLOG_STYLE_CANVAS_RECEIPT),
-    [SCREEN_PROFILE_CANVAS_RAIN] = KEYLOG_PROFILE_ENTRY("cv_rain", KEYLOG_STYLE_CANVAS_RAIN),
-    /* --- End Experimental 1-Bit Canvas Showcase --- */
+    /* --- End 1-Bit Canvas Showcase --- */
 };
 
 static void sync_cycle_timer_state(void) {
@@ -291,10 +283,9 @@ static void cycle_screen_work_cb(struct k_work *work) {
     }
 
     /*
-     * Unified cycle order (16 profiles total):
+     * Unified cycle order (11 profiles total):
      *   Profile 0 (Status HUD) -> Profile 1 (GIF 0..N-1)
-     *   -> 8 Keypress Wall Showcase profiles
-     *   -> 6 Experimental 1-Bit Canvas profiles -> Profile 0 (Status HUD).
+     *   -> 4 Keypress Wall profiles -> 5 1-Bit Canvas profiles -> Profile 0 (Status HUD).
      */
     if (active_profile == SCREEN_PROFILE_ANIMATION &&
         (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {
@@ -328,6 +319,34 @@ K_WORK_DEFINE(cycle_screen_work, cycle_screen_work_cb);
 void nice_view_gem_next_screen_request(void) {
     if (zmk_display_is_initialized()) {
         k_work_submit_to_queue(zmk_display_work_q(), &cycle_screen_work);
+    }
+}
+
+static void toggle_theme_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+
+    if (is_sleep_screen_active()) {
+        return;
+    }
+
+    theme_dark = !theme_dark;
+
+    /* Only apply theme_dark to typing/keylog profiles; leave Status and Animation untouched. */
+    if (!screen_profiles[active_profile].is_keylog) {
+        return;
+    }
+
+    struct zmk_widget_screen *widget;
+    SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+        keylog_widget_set_theme(&widget->keylog, theme_dark, true);
+    }
+}
+
+K_WORK_DEFINE(toggle_theme_work, toggle_theme_work_cb);
+
+void nice_view_gem_toggle_theme_request(void) {
+    if (zmk_display_is_initialized()) {
+        k_work_submit_to_queue(zmk_display_work_q(), &toggle_theme_work);
     }
 }
 

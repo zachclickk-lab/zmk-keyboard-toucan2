@@ -1,9 +1,10 @@
 /*
- * Shared 1-bit LVGL v8 canvas renderer and 6 experimental live-typing styles
+ * Shared 1-bit LVGL v8 canvas renderer and 5 live-typing canvas styles
  * for Toucan 2's 144x168 Sharp MIP central display.
  *
- * Uses a single static 1-bit indexed buffer (~3 KB RAM) reused across all 6
- * styles, strictly event-driven on key-down or profile switch (zero timers).
+ * Uses a single static 1-bit indexed buffer (~3 KB RAM) reused across all 5
+ * styles, strictly event-driven on key-down, profile switch, or theme toggle
+ * (zero polling timers).
  */
 
 #include <stdbool.h>
@@ -21,13 +22,13 @@
 #define CANVAS_STRIDE        ((CANVAS_W + 7U) / 8U) /* 18 bytes/row */
 #define CANVAS_PALETTE_BYTES (2U * sizeof(lv_color32_t))
 
-/* Single static 1-bit buffer shared by all 6 experimental canvas profiles (~3,032 B). */
+/* Single static 1-bit buffer shared by all 5 canvas profiles (~3,032 B). */
 static LV_ATTRIBUTE_MEM_ALIGN uint8_t
     keylog_canvas_buf[LV_CANVAS_BUF_SIZE_INDEXED_1BIT(CANVAS_W, CANVAS_H)];
 
 /* ---------------------------------------------------------------------------
- * Compact 3x5 (in 4x6 cell) 1-bit bitmap table strictly for Profile 12 top band.
- * 72 glyphs x 2 bytes = 144 bytes Flash. Lowercase a-z folds to uppercase A-Z.
+ * Compact 3x5 (in 4x6 cell) 1-bit bitmap table strictly for RECEDE top band.
+ * 64 ASCII + 9 symbol glyphs (~144 B Flash). Lowercase a-z folds to A-Z.
  * --------------------------------------------------------------------------- */
 #define G3X5(r0, r1, r2, r3, r4)                                                                   \
     ((uint16_t)((((uint16_t)(r0) & 7U) << 12) | (((uint16_t)(r1) & 7U) << 9) |                     \
@@ -286,14 +287,8 @@ static void draw_str_6x8(int16_t x, int16_t y, const char *s, uint8_t scale, boo
     }
 }
 
-static void draw_dotted_hline(int16_t x, int16_t y, int16_t w) {
-    for (int16_t cx = x; cx < x + w; cx += 2) {
-        keylog_canvas_draw_pixel(cx, y, true);
-    }
-}
-
 /* ---------------------------------------------------------------------------
- * Token formatting helpers shared across the 6 styles
+ * Token formatting helpers shared across the 5 canvas styles
  * --------------------------------------------------------------------------- */
 
 static const char *event_badge_label(const struct keylog_event *ev) {
@@ -364,43 +359,36 @@ static uint16_t event_to_symbol_cp(const struct keylog_event *ev) {
     }
 }
 
-static char event_to_ascii_char(const struct keylog_event *ev) {
-    if (ev->kind == KEYLOG_TOK_CHAR) {
-        return ev->ch;
-    }
-    switch (ev->kind) {
-    case KEYLOG_TOK_SPACE:
-        return '.';
-    case KEYLOG_TOK_ENTER:
-        return '/';
-    case KEYLOG_TOK_BSPC:
-        return '<';
-    case KEYLOG_TOK_TAB:
-        return '>';
-    case KEYLOG_TOK_DEL:
-        return 'x';
-    case KEYLOG_TOK_ESC:
-    case KEYLOG_TOK_UP:
-        return '^';
-    case KEYLOG_TOK_DOWN:
-        return 'v';
-    case KEYLOG_TOK_LEFT:
-        return '<';
-    case KEYLOG_TOK_RIGHT:
-        return '>';
-    case KEYLOG_TOK_CTRL:
-        return 'C';
-    case KEYLOG_TOK_ALT:
-        return 'A';
-    case KEYLOG_TOK_GUI:
-        return 'G';
-    default:
-        return '?';
-    }
-}
+/* ---------------------------------------------------------------------------
+ * Shared scratch union (keeps display workqueue stack usage flat)
+ * --------------------------------------------------------------------------- */
+#define RECEDE_COLS       23U
+#define RECEDE_BOT_ROWS   2U
+#define RECEDE_MID_ROWS   7U
+#define RECEDE_TOP_ROWS   11U
+#define RECEDE_MAX_LINES  (RECEDE_BOT_ROWS + RECEDE_MID_ROWS + RECEDE_TOP_ROWS) /* 20 lines */
+
+#define CADENCE_MAX_ROWS  18U
+#define CADENCE_CHUNK_MAX 9U
+
+struct recede_line {
+    uint8_t len;
+    uint16_t cps[RECEDE_COLS];
+};
+
+struct cadence_row {
+    uint16_t avg_ms;
+    uint8_t len;
+    uint16_t cps[CADENCE_CHUNK_MAX];
+};
+
+static union {
+    struct recede_line recede_lines[RECEDE_MAX_LINES];
+    struct cadence_row cadence_rows[CADENCE_MAX_ROWS];
+} canvas_scratch;
 
 /* ---------------------------------------------------------------------------
- * Profile 11 — Inverted Inline Token Badges ("BADGES")
+ * Canvas Style 1 — Inverted Inline Token Badges ("BADGES")
  * --------------------------------------------------------------------------- */
 static void render_badges(uint16_t count) {
     keylog_canvas_draw_rect(0, 0, CANVAS_W, CANVAS_H, true);
@@ -489,62 +477,87 @@ static void render_badges(uint16_t count) {
 }
 
 /* ---------------------------------------------------------------------------
- * Profile 12 — Perspective Receding History ("RECEDE")
- * Top band (~62px): 4x6 micro-text (35x10 = 350 cells)
- * Mid band (~62px): 6x8 medium text (23x7 = 161 cells)
- * Bot band (~44px): 6x12 large text (23x3 = 69 cells)
+ * Canvas Style 2 — Perspective Receding History ("RECEDE")
+ * Seamless vertical upward line-by-line scroll with no band dividers:
+ *   - Bottom band (2 lines, 6x12): left-aligned active typing + previous line
+ *   - Middle band (7 lines, 6x8): horizontally centered receding lines
+ *   - Top band   (11 lines, 4x6): horizontally centered vanishing-point lines
  * --------------------------------------------------------------------------- */
 static void render_recede(uint16_t count) {
     keylog_canvas_draw_rect(0, 0, CANVAS_W, CANVAS_H, true);
-    draw_dotted_hline(2, 62, CANVAS_W - 4);
-    draw_dotted_hline(2, 124, CANVAS_W - 4);
 
-    const uint16_t bot_cols = 23U, bot_rows = 3U, bot_cells = 69U;
-    const uint16_t mid_cols = 23U, mid_cells = 161U;
-    const uint16_t top_cols = 35U, top_cells = 350U;
-    const uint16_t total_cap = (uint16_t)(bot_cells + mid_cells + top_cells);
+    struct recede_line *lines = canvas_scratch.recede_lines;
+    uint8_t head = 0;
+    uint8_t stored = 0;
 
-    uint16_t limit = (count < total_cap) ? count : total_cap;
-    for (uint16_t rev = 0; rev < limit; rev++) {
-        const struct keylog_event *ev = keylog_ring_get_newest_locked(rev);
+    struct recede_line cur;
+    cur.len = 0;
+
+    for (uint16_t i = 0; i < count; i++) {
+        const struct keylog_event *ev = keylog_ring_get_oldest_locked(i);
         uint16_t cp = event_to_symbol_cp(ev);
 
-        if (rev < bot_cells) {
-            uint16_t pos = (uint16_t)(bot_cells - 1U - rev);
-            uint16_t r = pos / bot_cols;
-            uint16_t c = pos % bot_cols;
-            int16_t gx = (int16_t)(3 + (int16_t)c * 6);
-            int16_t gy = (int16_t)(128 + (int16_t)r * 12);
-            if (rev == 0U) {
-                keylog_canvas_fill_rect(gx, gy, 6, 12, true);
-                keylog_canvas_draw_glyph(&keylog_font_6x12, gx, gy, cp, 1U, true);
-            } else {
-                keylog_canvas_draw_glyph(&keylog_font_6x12, gx, gy, cp, 1U, false);
+        if (cur.len >= RECEDE_COLS) {
+            lines[head] = cur;
+            head = (uint8_t)((head + 1U) % RECEDE_MAX_LINES);
+            if (stored < RECEDE_MAX_LINES) {
+                stored++;
             }
-        } else if (rev < (uint16_t)(bot_cells + mid_cells)) {
-            uint16_t mrev = (uint16_t)(rev - bot_cells);
-            uint16_t pos = (uint16_t)(mid_cells - 1U - mrev);
-            uint16_t r = pos / mid_cols;
-            uint16_t c = pos % mid_cols;
-            int16_t gx = (int16_t)(3 + (int16_t)c * 6);
-            int16_t gy = (int16_t)(65 + (int16_t)r * 8);
-            keylog_canvas_draw_glyph(&keylog_font_6x8, gx, gy, cp, 1U, false);
-        } else {
-            uint16_t trev = (uint16_t)(rev - bot_cells - mid_cells);
-            uint16_t pos = (uint16_t)(top_cells - 1U - trev);
-            uint16_t r = pos / top_cols;
-            uint16_t c = pos % top_cols;
-            int16_t gx = (int16_t)(2 + (int16_t)c * 4);
-            int16_t gy = (int16_t)(2 + (int16_t)r * 6);
-            draw_glyph_4x6(gx, gy, cp, false);
+            cur.len = 0;
+        }
+
+        cur.cps[cur.len++] = cp;
+
+        if (ev->kind == KEYLOG_TOK_ENTER || cur.len >= RECEDE_COLS) {
+            lines[head] = cur;
+            head = (uint8_t)((head + 1U) % RECEDE_MAX_LINES);
+            if (stored < RECEDE_MAX_LINES) {
+                stored++;
+            }
+            cur.len = 0;
         }
     }
 
-    /* Empty-state cursor indicator at bottom-right cell of bottom band. */
-    if (count == 0U) {
-        int16_t gx = (int16_t)(3 + (int16_t)(bot_cols - 1U) * 6);
-        int16_t gy = (int16_t)(128 + (int16_t)(bot_rows - 1U) * 12);
-        keylog_canvas_fill_rect(gx, gy, 6, 12, true);
+    /* Push the active bottom line (even if empty, so the cursor sits at left margin). */
+    lines[head] = cur;
+    head = (uint8_t)((head + 1U) % RECEDE_MAX_LINES);
+    if (stored < RECEDE_MAX_LINES) {
+        stored++;
+    }
+
+    /* Render from newest (age 0, bottom) to oldest (age stored-1, top). */
+    for (uint8_t age = 0; age < stored; age++) {
+        uint8_t idx = (uint8_t)((head + RECEDE_MAX_LINES - 1U - age) % RECEDE_MAX_LINES);
+        const struct recede_line *line = &lines[idx];
+
+        if (age < RECEDE_BOT_ROWS) {
+            int16_t gy = (age == 0U) ? 152 : 138;
+            int16_t gx = 3;
+            for (uint8_t k = 0; k < line->len; k++) {
+                keylog_canvas_draw_glyph(&keylog_font_6x12, (int16_t)(gx + (int16_t)k * 6), gy,
+                                         line->cps[k], 1U, false);
+            }
+            if (age == 0U && line->len < RECEDE_COLS) {
+                keylog_canvas_fill_rect((int16_t)(gx + (int16_t)line->len * 6), gy, 6, 12, true);
+            }
+        } else if (age < (uint8_t)(RECEDE_BOT_ROWS + RECEDE_MID_ROWS)) {
+            uint8_t mid_age = (uint8_t)(age - RECEDE_BOT_ROWS);
+            int16_t gy = (int16_t)(127 - (int16_t)mid_age * 9);
+            int16_t line_w = (int16_t)((int16_t)line->len * 6);
+            int16_t gx = (int16_t)((CANVAS_W - line_w) / 2);
+            for (uint8_t k = 0; k < line->len; k++) {
+                keylog_canvas_draw_glyph(&keylog_font_6x8, (int16_t)(gx + (int16_t)k * 6), gy,
+                                         line->cps[k], 1U, false);
+            }
+        } else {
+            uint8_t top_age = (uint8_t)(age - RECEDE_BOT_ROWS - RECEDE_MID_ROWS);
+            int16_t gy = (int16_t)(64 - (int16_t)top_age * 6);
+            int16_t line_w = (line->len > 0U) ? (int16_t)((int16_t)line->len * 4 - 1) : 0;
+            int16_t gx = (int16_t)((CANVAS_W - line_w) / 2);
+            for (uint8_t k = 0; k < line->len; k++) {
+                draw_glyph_4x6((int16_t)(gx + (int16_t)k * 4), gy, line->cps[k], false);
+            }
+        }
     }
 }
 
@@ -654,26 +667,9 @@ static void render_cad_hero(uint16_t count) {
 }
 
 /* ---------------------------------------------------------------------------
- * Profile 14 — Cadence / Rhythm Ticker ("CADENCE")
+ * Canvas Style 4 — Cadence / Rhythm Ticker ("CADENCE")
  * Vertical divider at x = 34; left speed bar (0..32px), right "<XXX>ms | <chunk>"
  * --------------------------------------------------------------------------- */
-#define CADENCE_MAX_ROWS  18U
-#define CADENCE_CHUNK_MAX 9U
-#define RAIN_COLS         18U
-#define RAIN_ROWS         21U
-
-struct cadence_row {
-    uint16_t avg_ms;
-    uint8_t len;
-    uint16_t cps[CADENCE_CHUNK_MAX];
-};
-
-/* Shared scratch buffer (keeps display workqueue stack usage flat). */
-static union {
-    struct cadence_row cadence_rows[CADENCE_MAX_ROWS];
-    char rain_grid[RAIN_COLS][RAIN_ROWS];
-} canvas_scratch;
-
 static void render_cadence(uint16_t count) {
     keylog_canvas_draw_rect(0, 0, CANVAS_W, CANVAS_H, true);
     keylog_canvas_draw_vline(34, 1, CANVAS_H - 2, true);
@@ -862,67 +858,6 @@ static void render_receipt(uint16_t count) {
 }
 
 /* ---------------------------------------------------------------------------
- * Profile 16 — Step-Driven Vertical Cascade ("RAIN")
- * 18x21 grid of 8x8 cells (lv_font_unscii_8); advances 1 cell downward per key,
- * wraps right-to-left (or starts a new column on Space/Enter), inverted lead block.
- * --------------------------------------------------------------------------- */
-static void render_rain(uint16_t count) {
-    char (*grid)[RAIN_ROWS] = canvas_scratch.rain_grid;
-    memset(canvas_scratch.rain_grid, 0, sizeof(canvas_scratch.rain_grid));
-
-    uint8_t col = RAIN_COLS - 1U;
-    uint8_t row = 0U;
-    bool has_lead = false;
-    uint8_t lead_col = col;
-    uint8_t lead_row = 0U;
-
-    for (uint16_t i = 0; i < count; i++) {
-        const struct keylog_event *ev = keylog_ring_get_oldest_locked(i);
-        if (ev->kind == KEYLOG_TOK_SPACE || ev->kind == KEYLOG_TOK_ENTER) {
-            if (row > 0U) {
-                col = (col == 0U) ? (RAIN_COLS - 1U) : (uint8_t)(col - 1U);
-                row = 0U;
-                memset(grid[col], 0, RAIN_ROWS);
-            }
-            continue;
-        }
-
-        grid[col][row] = event_to_ascii_char(ev);
-        lead_col = col;
-        lead_row = row;
-        has_lead = true;
-
-        row++;
-        if (row >= RAIN_ROWS) {
-            col = (col == 0U) ? (RAIN_COLS - 1U) : (uint8_t)(col - 1U);
-            row = 0U;
-            memset(grid[col], 0, RAIN_ROWS);
-        }
-    }
-
-    for (uint8_t c = 0; c < RAIN_COLS; c++) {
-        for (uint8_t r = 0; r < RAIN_ROWS; r++) {
-            char ch = grid[c][r];
-            if (ch == '\0') {
-                continue;
-            }
-            int16_t gx = (int16_t)((int16_t)c * 8);
-            int16_t gy = (int16_t)((int16_t)r * 8);
-            if (has_lead && c == lead_col && r == lead_row) {
-                keylog_canvas_fill_rect(gx, gy, 8, 8, true);
-                keylog_canvas_draw_glyph(&lv_font_unscii_8, gx, gy, (uint8_t)ch, 1U, true);
-            } else {
-                keylog_canvas_draw_glyph(&lv_font_unscii_8, gx, gy, (uint8_t)ch, 1U, false);
-            }
-        }
-    }
-
-    if (!has_lead) {
-        keylog_canvas_fill_rect((int16_t)((RAIN_COLS - 1U) * 8U), 0, 8, 8, true);
-    }
-}
-
-/* ---------------------------------------------------------------------------
  * Public canvas lifecycle & dispatch
  * --------------------------------------------------------------------------- */
 
@@ -960,9 +895,6 @@ void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dar
         break;
     case KEYLOG_STYLE_CANVAS_RECEIPT:
         render_receipt(count);
-        break;
-    case KEYLOG_STYLE_CANVAS_RAIN:
-        render_rain(count);
         break;
     default:
         break;

@@ -14,25 +14,20 @@ enum nice_view_gem_profile_id {
     SCREEN_PROFILE_STATUS = 0,    /* Profile 1: Default WPM / Battery / Layer / BLE HUD */
     SCREEN_PROFILE_ANIMATION = 1, /* Profile 2: Full-screen 1-bit GIF animation(s) */
 
-    /* --- Keypress Wall Showcase (8 styles: 4 layouts x Light/Dark) --- */
-    SCREEN_PROFILE_KEYLOG_6X8_LIGHT,
-    SCREEN_PROFILE_KEYLOG_6X8_DARK,
-    SCREEN_PROFILE_KEYLOG_8X8_LIGHT,
-    SCREEN_PROFILE_KEYLOG_8X8_DARK,
-    SCREEN_PROFILE_KEYLOG_6X8_SYM_LIGHT,
-    SCREEN_PROFILE_KEYLOG_6X8_SYM_DARK,
-    SCREEN_PROFILE_KEYLOG_6X12_SYM_LIGHT,
-    SCREEN_PROFILE_KEYLOG_6X12_SYM_DARK,
+    /* --- Keypress Wall Showcase (4 label styles; theme toggled via &toggle_theme) --- */
+    SCREEN_PROFILE_KEYLOG_6X8,
+    SCREEN_PROFILE_KEYLOG_8X8,
+    SCREEN_PROFILE_KEYLOG_6X8_SYM,
+    SCREEN_PROFILE_KEYLOG_6X12_SYM,
     /* --- End Keypress Wall Showcase --- */
 
-    /* --- Experimental 1-Bit Canvas Showcase (6 styles, shared buffer) --- */
+    /* --- 1-Bit Canvas Showcase (5 styles, shared buffer; theme toggled via &toggle_theme) --- */
     SCREEN_PROFILE_CANVAS_BADGES,
     SCREEN_PROFILE_CANVAS_RECEDE,
     SCREEN_PROFILE_CANVAS_CAD_HERO,
     SCREEN_PROFILE_CANVAS_CADENCE,
     SCREEN_PROFILE_CANVAS_RECEIPT,
-    SCREEN_PROFILE_CANVAS_RAIN,
-    /* --- End Experimental 1-Bit Canvas Showcase --- */
+    /* --- End 1-Bit Canvas Showcase --- */
 
     SCREEN_PROFILE_COUNT
 };
@@ -55,3 +50,6 @@ void next_custom_animation(void);
 
 /* Thread-safe request to cycle through central screen profiles and GIF animations. */
 void nice_view_gem_next_screen_request(void);
+
+/* Thread-safe request to toggle Light/Dark polarity on typing profiles. */
+void nice_view_gem_toggle_theme_request(void);
