@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Build 1-bit Atkinson-dithered Dancing Baby sprite frames for Toucan 2's
-144x168 Sharp MIP central display (LVGL v8) and generate dancing_baby_preview.png.
+Build 1-bit Atkinson-dithered Dancing Baby sprite frames (PackBits RLE-compressed)
+for Toucan 2's 144x168 Sharp MIP central display (LVGL v8) and generate
+dancing_baby_preview.png.
 
 Outputs:
   - boards/shields/nice_view_gem/assets/dancing_baby_frames.h
@@ -26,12 +27,13 @@ OUT_H = ASSETS_DIR / "dancing_baby_frames.h"
 OUT_C = ASSETS_DIR / "dancing_baby_frames.c"
 PREVIEW_PATH = REPO_ROOT / "dancing_baby_preview.png"
 
-# Verified seamless dance cycle (MSE = 1.1 between start and end poses)
-CYCLE_START_S = 7.20
-CYCLE_END_S = 8.933
-CYCLE_DUR_S = CYCLE_END_S - CYCLE_START_S
-FRAME_COUNT = 16
-FRAME_PERIOD_MS = 110  # ~9.1 FPS (within 8-10 FPS target)
+# Full iconic master dance loop (arm waves, overhead claps, bow, kicks, 360 turn, hip twists)
+# Verified exact start->end loop seam (MSE = 1.5 between 16.20s and 32.40s)
+CYCLE_START_S = 16.20
+CYCLE_END_S = 32.40
+CYCLE_DUR_S = CYCLE_END_S - CYCLE_START_S  # 16.20s
+FRAME_COUNT = 162                          # 10.0 FPS (100 ms/frame), full 16.20s master loop
+FRAME_PERIOD_MS = 100
 
 # Enlarged sprite box target (~76-80 x 132-136 px), bottom-right anchored
 MAX_SPRITE_W = 80
@@ -85,7 +87,7 @@ def extract_cycle_frames(video_path: Path, count: int) -> list[Image.Image]:
     ffmpeg = find_ffmpeg()
     fps_expr = f"{count}/{CYCLE_DUR_S:.6f}"
     with tempfile.TemporaryDirectory(prefix="baby_frames_") as tmpdir:
-        out_pat = str(Path(tmpdir) / "f_%03d.png")
+        out_pat = str(Path(tmpdir) / "f_%04d.png")
         subprocess.run(
             [
                 ffmpeg, "-y",
@@ -129,11 +131,6 @@ def compute_shared_bbox(frames: list[Image.Image], thresh: int = 14) -> tuple[in
 
 
 def preprocess_gray(img: Image.Image) -> Image.Image:
-    """
-    Crush background cleanly to #000000, lift midtones + contrast, and apply
-    a smooth vertical boost across the bottom ~25% so calves, ankles, and feet
-    stay connected and grounded after 1-bit Atkinson dithering.
-    """
     gray = img.convert("L")
     w, h = gray.size
     src = gray.tobytes()
@@ -144,7 +141,6 @@ def preprocess_gray(img: Image.Image) -> Image.Image:
         if frac <= FOOT_RAMP_START:
             t = 0.0
         else:
-            # Smoothstep ramp in [0..1] across bottom ~28%
             u = (frac - FOOT_RAMP_START) / (1.0 - FOOT_RAMP_START)
             t = u * u * (3.0 - 2.0 * u)
 
@@ -164,7 +160,6 @@ def preprocess_gray(img: Image.Image) -> Image.Image:
 
     boosted = Image.frombytes("L", (w, h), bytes(out))
     boosted = ImageEnhance.Contrast(boosted).enhance(CONTRAST_FACTOR)
-    # Keep background pure 0 while preserving lifted foot tones
     b_raw = boosted.tobytes()
     final = bytearray(w * h)
     for i, orig_v in enumerate(out):
@@ -227,13 +222,62 @@ def pack_1bit_msb(bits: list[list[int]]) -> list[int]:
     return out
 
 
+def packbits_rle_encode(data: list[int]) -> list[int]:
+    """
+    Standard byte-level PackBits RLE:
+      - Control byte c in [0..127]: copy next (c + 1) literal bytes.
+      - Control byte c in [128..255]: repeat next 1 byte (257 - c) times (run 2..129).
+    Zero-allocation streaming decode in C directly into keylog_canvas_buf.
+    """
+    n = len(data)
+    out: list[int] = []
+    i = 0
+    while i < n:
+        # Check for run of >= 3 identical bytes (or >= 2 at end)
+        run_len = 1
+        while i + run_len < n and run_len < 129 and data[i + run_len] == data[i]:
+            run_len += 1
+        if run_len >= 3:
+            out.append(257 - run_len)
+            out.append(data[i])
+            i += run_len
+        else:
+            lit_start = i
+            lit_len = 0
+            while i < n and lit_len < 128:
+                # Stop literal if a run of >= 3 starts here
+                if i + 2 < n and data[i] == data[i + 1] == data[i + 2]:
+                    break
+                i += 1
+                lit_len += 1
+            out.append(lit_len - 1)
+            out.extend(data[lit_start : lit_start + lit_len])
+    return out
+
+
+def packbits_rle_decode(encoded: list[int], expected_len: int) -> list[int]:
+    out: list[int] = []
+    i = 0
+    n = len(encoded)
+    while i < n:
+        ctrl = encoded[i]
+        i += 1
+        if ctrl < 128:
+            count = ctrl + 1
+            out.extend(encoded[i : i + count])
+            i += count
+        else:
+            count = 257 - ctrl
+            val = encoded[i]
+            i += 1
+            out.extend([val] * count)
+    assert len(out) == expected_len, f"RLE decode len mismatch: {len(out)} vs {expected_len}"
+    return out
+
+
 def compute_stepped_row_table(
     all_bits: list[list[list[int]]], sprite_x: int, sprite_y: int, sprite_w: int, sprite_h: int
 ) -> list[tuple[int, int]]:
-    """
-    Compute (y, max_chars) for every text row on the 144x168 screen,
-    wrapping tightly around the union silhouette of the baby across all frames.
-    """
     union_left = [SCREEN_W] * SCREEN_H
     for bits in all_bits:
         for sy in range(sprite_h):
@@ -269,12 +313,6 @@ def compute_stepped_row_table(
 
 
 def wrap_next_row(text: str, start: int, limit_end: int, max_chars: int) -> tuple[int, int, int]:
-    """
-    Word-wrap helper mirroring C `baby_wrap_next_row()`:
-    - Trims leading spaces so wrapped rows sit flush at x=4.
-    - Breaks at the last space (or breakable punctuation) that fits.
-    - Hard-breaks mid-word only if a single word exceeds max_chars.
-    """
     n = len(text)
 
     def ch_at(i: int) -> str:
@@ -290,21 +328,17 @@ def wrap_next_row(text: str, start: int, limit_end: int, max_chars: int) -> tupl
     if avail <= max_chars:
         return (start, avail, start + avail)
 
-    # Exact word boundary right after max_chars
     if ch_at(start + max_chars) == " ":
         return (start, max_chars, start + max_chars + 1)
 
-    # Prefer last space inside [1 .. max_chars - 1]
     for k in range(max_chars - 1, 0, -1):
         if ch_at(start + k) == " ":
             return (start, k, start + k + 1)
 
-    # Fallback: last breakable punctuation inside [0 .. max_chars - 1]
     for k in range(max_chars - 1, -1, -1):
         if ch_at(start + k) in "-,.!?;:":
             return (start, k + 1, start + k + 1)
 
-    # Hard-break mid-word
     return (start, max_chars, start + max_chars)
 
 
@@ -354,7 +388,6 @@ def render_mockup_dark(
                 if 0 <= dx < SCREEN_W and 0 <= dy < SCREEN_H:
                     px[dx, dy] = 255
 
-    # Word-wrap sample lyrics into all stepped rows
     pos = 0
     limit_end = len(SAMPLE_LYRICS) * 2
     n = len(SAMPLE_LYRICS)
@@ -376,14 +409,18 @@ def build_preview_png(
     sprite_y: int,
     row_table: list[tuple[int, int]],
 ) -> None:
-    """Dark-mode-only preview: 2x contact sheet (16 frames) + 2x 144x168 composite mockup."""
+    """Physical Dark Mode preview: 16 evenly spaced keyframes across the full phrase + 2 composite mockups."""
     font_map = load_keylog_6x8_bitmaps()
     sw = len(all_bits[0][0])
     sh = len(all_bits[0])
+    total_frames = len(all_bits)
+
+    # Sample 16 keyframes evenly across the full dance routine
+    key_indices = [int(round(i * (total_frames - 1) / 15.0)) for i in range(16)]
 
     scale = 2
     cols = 8
-    rows = (len(all_bits) + cols - 1) // cols
+    rows = 2
     cell_w = sw * scale + 6
     cell_h = sh * scale + 16
     pad = 12
@@ -391,10 +428,10 @@ def build_preview_png(
     sheet_w = cols * cell_w + pad * 2
     sheet_h = rows * cell_h + 26
 
-    mock_dark = render_mockup_dark(all_bits[0], sprite_x, sprite_y, row_table, font_map)
-    mock_dark_2x = mock_dark.resize((SCREEN_W * 2, SCREEN_H * 2), Image.Resampling.NEAREST)
-    mock_f15 = render_mockup_dark(all_bits[15], sprite_x, sprite_y, row_table, font_map)
-    mock_f15_2x = mock_f15.resize((SCREEN_W * 2, SCREEN_H * 2), Image.Resampling.NEAREST)
+    mock_a = render_mockup_dark(all_bits[key_indices[0]], sprite_x, sprite_y, row_table, font_map)
+    mock_b = render_mockup_dark(all_bits[key_indices[5]], sprite_x, sprite_y, row_table, font_map)
+    mock_a_2x = mock_a.resize((SCREEN_W * 2, SCREEN_H * 2), Image.Resampling.NEAREST)
+    mock_b_2x = mock_b.resize((SCREEN_W * 2, SCREEN_H * 2), Image.Resampling.NEAREST)
 
     mock_section_h = SCREEN_H * 2 + 46
     total_w = max(sheet_w, SCREEN_W * 4 + pad * 3 + 24)
@@ -405,51 +442,64 @@ def build_preview_png(
 
     draw.text(
         (pad, pad),
-        f"Dancing Baby 2x Contact Sheet - DARK ONLY ({sw}x{sh}, {len(all_bits)} frames @ {1000.0/FRAME_PERIOD_MS:.1f} FPS)",
+        (
+            f"Dancing Baby Keyframes - PHYSICAL DARK MODE ({sw}x{sh}, {total_frames} frames, "
+            f"{CYCLE_START_S:.2f}s->{CYCLE_END_S:.2f}s @ {1000.0/FRAME_PERIOD_MS:.1f} FPS)"
+        ),
         fill=(240, 240, 240),
     )
     y0 = pad + 20
-    for i, bits in enumerate(all_bits):
-        r, c = divmod(i, cols)
+    for idx_pos, f_idx in enumerate(key_indices):
+        bits = all_bits[f_idx]
+        r, c = divmod(idx_pos, cols)
         flat = bytes(255 if bits[y][x] else 0 for y in range(sh) for x in range(sw))
         fim = Image.frombytes("L", (sw, sh), flat).resize((sw * scale, sh * scale), Image.Resampling.NEAREST)
         cx = pad + c * cell_w
         cy = y0 + r * cell_h
         canvas.paste(fim.convert("RGB"), (cx, cy))
         draw.rectangle([cx, cy, cx + sw * scale - 1, cy + sh * scale - 1], outline=(100, 110, 125))
-        draw.text((cx + 2, cy + sh * scale + 2), f"F{i:02d}", fill=(220, 220, 220))
+        t_s = CYCLE_START_S + f_idx * (CYCLE_DUR_S / total_frames)
+        draw.text((cx + 2, cy + sh * scale + 2), f"F{f_idx:03d} ({t_s:.1f}s)", fill=(220, 220, 220))
 
     y_mock = pad + sheet_h + pad
     draw.text(
         (pad, y_mock),
-        "144x168 Composite Mockups (2x zoom, DARK LOCKED) - Word-Wrapped Stepped Lyrics + Enlarged Baby",
+        "144x168 Composite Mockups (2x zoom, PHYSICAL DARK MODE: solid black bg, light baby + lyrics)",
         fill=(240, 240, 240),
     )
     ym = y_mock + 22
     x1 = pad
     x2 = pad + SCREEN_W * 2 + 24
 
-    canvas.paste(mock_dark_2x.convert("RGB"), (x1, ym))
+    canvas.paste(mock_a_2x.convert("RGB"), (x1, ym))
     draw.rectangle([x1 - 1, ym - 1, x1 + SCREEN_W * 2, ym + SCREEN_H * 2], outline=(160, 170, 185))
-    draw.text((x1, ym + SCREEN_H * 2 + 4), "Frame F00 (outstretched hand check)", fill=(220, 220, 220))
+    draw.text((x1, ym + SCREEN_H * 2 + 4), f"Frame F{key_indices[0]:03d} (start pose)", fill=(220, 220, 220))
 
-    canvas.paste(mock_f15_2x.convert("RGB"), (x2, ym))
+    canvas.paste(mock_b_2x.convert("RGB"), (x2, ym))
     draw.rectangle([x2 - 1, ym - 1, x2 + SCREEN_W * 2, ym + SCREEN_H * 2], outline=(160, 170, 185))
-    draw.text((x2, ym + SCREEN_H * 2 + 4), "Frame F15 (loop return + feet check)", fill=(220, 220, 220))
+    draw.text((x2, ym + SCREEN_H * 2 + 4), f"Frame F{key_indices[5]:03d} (mid-dance action)", fill=(220, 220, 220))
 
     canvas.save(PREVIEW_PATH)
 
 
 def write_c_assets(
-    packed_frames: list[list[int]],
+    rle_frames: list[list[int]],
     sw: int,
     sh: int,
     sprite_x: int,
     sprite_y: int,
 ) -> None:
     stride = (sw + 7) // 8
-    frame_bytes = stride * sh
-    total_bytes = frame_bytes * len(packed_frames)
+    raw_frame_bytes = stride * sh
+    offsets: list[int] = []
+    blob: list[int] = []
+    for rf in rle_frames:
+        offsets.append(len(blob))
+        blob.extend(rf)
+    offsets.append(len(blob))  # Sentinel end offset for O(1) frame length
+
+    table_bytes = len(offsets) * 4
+    total_flash = len(blob) + table_bytes
 
     h_text = f"""/* Auto-generated by scripts/build_dancing_baby.py — do not edit manually. */
 #pragma once
@@ -461,12 +511,18 @@ def write_c_assets(
 #define DANCING_BABY_STRIDE      {stride}U
 #define DANCING_BABY_X           {sprite_x}
 #define DANCING_BABY_Y           {sprite_y}
-#define DANCING_BABY_FRAME_COUNT {len(packed_frames)}U
-#define DANCING_BABY_FRAME_BYTES {frame_bytes}U
+#define DANCING_BABY_FRAME_COUNT {len(rle_frames)}U
+#define DANCING_BABY_FRAME_BYTES {raw_frame_bytes}U
+#define DANCING_BABY_RLE_BYTES   {len(blob)}U
 #define DANCING_BABY_FRAME_MS    {FRAME_PERIOD_MS}U
 
-/* Packed 1-bit MSB-first monochrome frames (bit 1 = foreground ink, bit 0 = transparent/bg). */
-extern const uint8_t dancing_baby_frames[DANCING_BABY_FRAME_COUNT][DANCING_BABY_FRAME_BYTES];
+/*
+ * PackBits RLE-compressed 1-bit MSB-first monochrome frames
+ * (bit 1 = foreground ink, bit 0 = transparent/bg).
+ * Frame i spans [dancing_baby_rle_offsets[i] .. dancing_baby_rle_offsets[i + 1]).
+ */
+extern const uint32_t dancing_baby_rle_offsets[DANCING_BABY_FRAME_COUNT + 1U];
+extern const uint8_t dancing_baby_rle_data[DANCING_BABY_RLE_BYTES];
 """
     OUT_H.write_text(h_text, encoding="utf-8", newline="\n")
 
@@ -474,16 +530,20 @@ extern const uint8_t dancing_baby_frames[DANCING_BABY_FRAME_COUNT][DANCING_BABY_
         "/* Auto-generated by scripts/build_dancing_baby.py — do not edit manually. */",
         '#include "dancing_baby_frames.h"',
         "",
-        f"/* {len(packed_frames)} frames @ {sw}x{sh} ({frame_bytes} B/frame, {total_bytes} B total Flash) */",
-        "const uint8_t dancing_baby_frames[DANCING_BABY_FRAME_COUNT][DANCING_BABY_FRAME_BYTES] = {",
+        f"/* {len(rle_frames)} frames @ {sw}x{sh} | raw {raw_frame_bytes * len(rle_frames)} B -> RLE {len(blob)} B + {table_bytes} B offsets = {total_flash} B total Flash */",
+        "const uint32_t dancing_baby_rle_offsets[DANCING_BABY_FRAME_COUNT + 1U] = {",
     ]
-    for f_idx, data in enumerate(packed_frames):
-        lines.append(f"    /* Frame {f_idx:02d} */")
-        lines.append("    {")
-        for i in range(0, len(data), stride):
-            chunk = ", ".join(f"0x{b:02x}" for b in data[i : i + stride])
-            lines.append(f"        {chunk},")
-        lines.append("    },")
+    for i in range(0, len(offsets), 10):
+        chunk = ", ".join(f"{o}U" for o in offsets[i : i + 10])
+        lines.append(f"    {chunk},")
+    lines.extend([
+        "};",
+        "",
+        "const uint8_t dancing_baby_rle_data[DANCING_BABY_RLE_BYTES] = {",
+    ])
+    for i in range(0, len(blob), 16):
+        chunk = ", ".join(f"0x{b:02x}" for b in blob[i : i + 16])
+        lines.append(f"    {chunk},")
     lines.append("};")
     lines.append("")
     OUT_C.write_text("\n".join(lines), encoding="utf-8", newline="\n")
@@ -495,42 +555,80 @@ def main() -> int:
         return 1
 
     raw_frames = extract_cycle_frames(VIDEO_PATH, FRAME_COUNT)
-    bbox = compute_shared_bbox(raw_frames)
-    bw = bbox[2] - bbox[0]
-    bh = bbox[3] - bbox[1]
+    src_w, src_h = raw_frames[0].size
 
-    # Fit figure proportionally inside (MAX_SPRITE_W - INNER_RIGHT_PAD) x MAX_SPRITE_H
-    avail_w = MAX_SPRITE_W - INNER_RIGHT_PAD
-    scale = min(avail_w / bw, MAX_SPRITE_H / bh)
-    fig_w = max(8, int(round(bw * scale)))
-    sh = max(8, int(round(bh * scale)))
-    sw = fig_w + INNER_RIGHT_PAD  # Guarantees >= 2 px right-side padding inside sprite box
+    # Compute per-frame bboxes + shared vertical bounds (zero vertical bob/jitter)
+    per_bboxes: list[tuple[int, int, int, int]] = []
+    min_y, max_y = src_h, 0
+    for im in raw_frames:
+        gray = im.convert("L")
+        mask = gray.point(lambda p: 255 if p > 14 else 0)
+        bb = mask.getbbox() or (0, 0, src_w, src_h)
+        per_bboxes.append(bb)
+        min_y = min(min_y, bb[1])
+        max_y = max(max_y, bb[3])
+
+    min_y = max(0, min_y - 6)
+    max_y = min(src_h, max_y + 6)
+    bh = max_y - min_y
+
+    # Preserve full 80x134 sprite box; compute crop width in source pixels matching 78:134 aspect
+    sw = MAX_SPRITE_W
+    sh = MAX_SPRITE_H
+    fig_w = sw - INNER_RIGHT_PAD  # 78 px active figure width + 2 px right pad
+    crop_w = int(round(bh * (fig_w / sh)))
+
+    # Smooth circularly-filtered horizontal center per frame so the baby stays centered
+    # inside the 80x134 box with zero jump across the 16.20s loop seam
+    raw_cx = [0.5 * (bb[0] + bb[2]) for bb in per_bboxes]
+    n_f = len(raw_cx)
+    win = 7  # +/-7 frames circular Gaussian-like box smooth
+    smooth_cx: list[float] = []
+    for i in range(n_f):
+        acc = 0.0
+        for k in range(-win, win + 1):
+            acc += raw_cx[(i + k) % n_f]
+        smooth_cx.append(acc / (2 * win + 1))
 
     sprite_x = SCREEN_W - RIGHT_MARGIN - sw
     sprite_y = SCREEN_H - BOTTOM_MARGIN - sh
 
     all_bits: list[list[list[int]]] = []
-    packed_frames: list[list[int]] = []
+    rle_frames: list[list[int]] = []
+    stride = (sw + 7) // 8
+    raw_frame_bytes = stride * sh
 
-    for im in raw_frames:
-        cropped = im.crop(bbox)
+    for idx_f, im in enumerate(raw_frames):
+        cx = smooth_cx[idx_f]
+        bb = per_bboxes[idx_f]
+        left = int(round(cx - crop_w / 2.0))
+        # Gently clamp so outstretched hands/feet stay inside crop window whenever possible
+        if bb[2] - bb[0] <= crop_w - 8:
+            if bb[0] - 4 < left:
+                left = bb[0] - 4
+            if bb[2] + 4 > left + crop_w:
+                left = bb[2] + 4 - crop_w
+        left = max(0, min(src_w - crop_w, left))
+        cropped = im.crop((left, min_y, left + crop_w, max_y))
         resized = cropped.resize((fig_w, sh), Image.Resampling.LANCZOS)
-        # Paste into padded canvas with INNER_RIGHT_PAD pure black pixels on the right
         padded = Image.new("RGB", (sw, sh), (0, 0, 0))
         padded.paste(resized, (0, 0))
         gray = preprocess_gray(padded)
         bits = atkinson_dither(gray)
         all_bits.append(bits)
-        packed_frames.append(pack_1bit_msb(bits))
+        packed = pack_1bit_msb(bits)
+        enc = packbits_rle_encode(packed)
+        assert packbits_rle_decode(enc, raw_frame_bytes) == packed
+        rle_frames.append(enc)
 
     row_table = compute_stepped_row_table(all_bits, sprite_x, sprite_y, sw, sh)
-    write_c_assets(packed_frames, sw, sh, sprite_x, sprite_y)
+    write_c_assets(rle_frames, sw, sh, sprite_x, sprite_y)
     build_preview_png(all_bits, sprite_x, sprite_y, row_table)
 
-    stride = (sw + 7) // 8
-    frame_bytes = stride * sh
-    total_bytes = frame_bytes * len(packed_frames)
-    # Check max right-most lit pixel across all frames
+    rle_bytes = sum(len(rf) for rf in rle_frames)
+    raw_total = raw_frame_bytes * len(rle_frames)
+    table_bytes = (len(rle_frames) + 1) * 4
+    total_flash = rle_bytes + table_bytes
     max_lit_x = max(
         sprite_x + sx
         for bits in all_bits
@@ -538,11 +636,11 @@ def main() -> int:
         for sx in range(sw)
         if bits[sy][sx]
     )
-    print(f"Source bbox: {bbox} ({bw}x{bh})")
+    print(f"Shared vertical bounds: y={min_y}..{max_y} (bh={bh}), source crop_w={crop_w}")
     print(f"Sprite: {sw}x{sh} (figure {fig_w}x{sh} + {INNER_RIGHT_PAD}px right pad) at ({sprite_x}, {sprite_y}), stride={stride} B/row")
     print(f"Max lit x={max_lit_x} (right edge clearance = {SCREEN_W - 1 - max_lit_x} px)")
-    print(f"Frames: {len(packed_frames)} ({CYCLE_START_S:.2f}s -> {CYCLE_END_S:.2f}s, {FRAME_PERIOD_MS} ms/frame = {1000.0/FRAME_PERIOD_MS:.1f} FPS)")
-    print(f"Flash: {frame_bytes} B/frame x {len(packed_frames)} = {total_bytes} B total")
+    print(f"Frames: {len(rle_frames)} ({CYCLE_START_S:.2f}s -> {CYCLE_END_S:.2f}s, {CYCLE_DUR_S:.2f}s, {FRAME_PERIOD_MS} ms/frame = {1000.0/FRAME_PERIOD_MS:.1f} FPS)")
+    print(f"Flash: raw {raw_total:,} B -> PackBits RLE {rle_bytes:,} B + {table_bytes:,} B offsets = {total_flash:,} B total ({100.0*(1.0 - total_flash/raw_total):.1f}% savings)")
     print(f"Stepped row table ({len(row_table)} rows, sum={sum(mc for _, mc in row_table)} chars):")
     for idx, (y, mc) in enumerate(row_table):
         print(f"    {{ 4, {y:3d}, {mc:2d} }},")

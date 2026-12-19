@@ -632,8 +632,9 @@ static void show_toast(struct keylog_widget *kw, const char *text) {
 }
 
 static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_style_spec *spec) {
+    /* Lock Dancing Baby to physical Dark Mode on Sharp MIP (see keylog_canvas_render). */
     bool effective_dark =
-        (kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? true : kw->dark_mode;
+        (kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? false : kw->dark_mode;
     lv_color_t bg = effective_dark ? lv_color_black() : lv_color_white();
     lv_color_t fg = effective_dark ? lv_color_white() : lv_color_black();
 

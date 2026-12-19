@@ -8,9 +8,15 @@
 #define DANCING_BABY_STRIDE      10U
 #define DANCING_BABY_X           62
 #define DANCING_BABY_Y           32
-#define DANCING_BABY_FRAME_COUNT 16U
+#define DANCING_BABY_FRAME_COUNT 162U
 #define DANCING_BABY_FRAME_BYTES 1340U
-#define DANCING_BABY_FRAME_MS    110U
+#define DANCING_BABY_RLE_BYTES   120946U
+#define DANCING_BABY_FRAME_MS    100U
 
-/* Packed 1-bit MSB-first monochrome frames (bit 1 = foreground ink, bit 0 = transparent/bg). */
-extern const uint8_t dancing_baby_frames[DANCING_BABY_FRAME_COUNT][DANCING_BABY_FRAME_BYTES];
+/*
+ * PackBits RLE-compressed 1-bit MSB-first monochrome frames
+ * (bit 1 = foreground ink, bit 0 = transparent/bg).
+ * Frame i spans [dancing_baby_rle_offsets[i] .. dancing_baby_rle_offsets[i + 1]).
+ */
+extern const uint32_t dancing_baby_rle_offsets[DANCING_BABY_FRAME_COUNT + 1U];
+extern const uint8_t dancing_baby_rle_data[DANCING_BABY_RLE_BYTES];

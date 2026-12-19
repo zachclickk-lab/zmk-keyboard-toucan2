@@ -1171,31 +1171,31 @@ struct baby_lyric_row {
 /*
  * Explicit stepped row-width table around the 80x134 bottom-right dancing baby
  * sprite (anchored at x=62, y=32) using 6x8 monospace glyphs (line pitch 9px)
- * with a >= 3px visual gutter from the baby's union silhouette across all 16 frames.
+ * with a >= 3px visual gutter from the baby's union silhouette across all 162 frames.
  */
 static const struct baby_lyric_row baby_lyric_rows[] = {
     { 4,   4, 22 },
     { 4,  13, 22 },
     { 4,  22, 22 },
-    { 4,  31, 12 },
+    { 4,  31, 13 },
     { 4,  40, 11 },
     { 4,  49, 11 },
-    { 4,  58, 12 },
-    { 4,  67, 10 },
+    { 4,  58, 11 },
+    { 4,  67,  9 },
     { 4,  76,  9 },
     { 4,  85,  9 },
     { 4,  94,  9 },
-    { 4, 103, 10 },
-    { 4, 112, 10 },
-    { 4, 121, 11 },
-    { 4, 130, 13 },
-    { 4, 139, 12 },
+    { 4, 103,  9 },
+    { 4, 112,  9 },
+    { 4, 121, 10 },
+    { 4, 130, 12 },
+    { 4, 139, 11 },
     { 4, 148, 11 },
     { 4, 157, 11 },
 };
 
 #define BABY_LYRIC_ROW_COUNT (sizeof(baby_lyric_rows) / sizeof(baby_lyric_rows[0]))
-#define BABY_LYRIC_TOTAL_CAP 227U /* Sum of max_chars across all 18 rows */
+#define BABY_LYRIC_TOTAL_CAP 221U /* Sum of max_chars across all 18 rows */
 
 static atomic_t baby_active = ATOMIC_INIT(0);
 static atomic_t lyric_cursor_atomic = ATOMIC_INIT(0);
@@ -1288,6 +1288,23 @@ static void baby_wrap_next_row(size_t start, size_t limit_end, size_t lyric_len,
     *out_next_start = start + max_chars;
 }
 
+static void blit_dancing_baby_byte(size_t byte_idx, uint8_t val) {
+    if (val == 0U) {
+        return;
+    }
+    uint16_t sy = (uint16_t)(byte_idx / DANCING_BABY_STRIDE);
+    uint16_t sx_base = (uint16_t)((byte_idx % DANCING_BABY_STRIDE) * 8U);
+    int16_t dy = (int16_t)(DANCING_BABY_Y + (int16_t)sy);
+    for (uint8_t bit = 0U; bit < 8U; bit++) {
+        if ((val & (uint8_t)(0x80U >> bit)) != 0U) {
+            uint16_t sx = (uint16_t)(sx_base + bit);
+            if (sx < DANCING_BABY_W) {
+                keylog_canvas_draw_pixel((int16_t)(DANCING_BABY_X + (int16_t)sx), dy, true);
+            }
+        }
+    }
+}
+
 static void render_dancing_baby(void) {
     size_t lyric_len = sizeof(BABY_LYRICS_TEXT) - 1U;
     size_t lyric_cursor = (size_t)(uint32_t)atomic_get(&lyric_cursor_atomic);
@@ -1348,14 +1365,28 @@ static void render_dancing_baby(void) {
         }
     }
 
-    /* 2. Blit active 1-bit dancing baby frame into bottom-right zone. */
-    const uint8_t *frame = dancing_baby_frames[baby_frame_idx];
-    for (uint16_t sy = 0U; sy < DANCING_BABY_H; sy++) {
-        const uint8_t *src_row = &frame[(size_t)sy * DANCING_BABY_STRIDE];
-        int16_t dy = (int16_t)(DANCING_BABY_Y + (int16_t)sy);
-        for (uint16_t sx = 0U; sx < DANCING_BABY_W; sx++) {
-            if ((src_row[sx >> 3] & (uint8_t)(0x80U >> (sx & 7U))) != 0U) {
-                keylog_canvas_draw_pixel((int16_t)(DANCING_BABY_X + (int16_t)sx), dy, true);
+    /* 2. Stream-decode active PackBits RLE 1-bit baby frame directly into shared canvas (0 B RAM). */
+    uint32_t rle_pos = dancing_baby_rle_offsets[baby_frame_idx];
+    uint32_t rle_end = dancing_baby_rle_offsets[baby_frame_idx + 1U];
+    size_t out_idx = 0U;
+
+    while (rle_pos < rle_end && out_idx < DANCING_BABY_FRAME_BYTES) {
+        uint8_t ctrl = dancing_baby_rle_data[rle_pos++];
+        if (ctrl < 128U) {
+            uint16_t count = (uint16_t)ctrl + 1U;
+            for (uint16_t k = 0U;
+                 k < count && rle_pos < rle_end && out_idx < DANCING_BABY_FRAME_BYTES; k++) {
+                blit_dancing_baby_byte(out_idx++, dancing_baby_rle_data[rle_pos++]);
+            }
+        } else if (rle_pos < rle_end) {
+            uint16_t count = (uint16_t)(257U - ctrl);
+            uint8_t val = dancing_baby_rle_data[rle_pos++];
+            if (val == 0U) {
+                out_idx += count;
+            } else {
+                for (uint16_t k = 0U; k < count && out_idx < DANCING_BABY_FRAME_BYTES; k++) {
+                    blit_dancing_baby_byte(out_idx++, val);
+                }
             }
         }
     }
@@ -1379,8 +1410,13 @@ void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dar
         return;
     }
 
-    /* Dancing Baby profile is locked to Dark Mode (light ink on solid black background). */
-    bool effective_dark = (style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? true : dark_mode;
+    /*
+     * Dancing Baby is locked to PHYSICAL Dark Mode on Sharp MIP (sharp,ls0xx):
+     * under LV_COLOR_DEPTH_1, lv_color_white() renders as physical black and
+     * lv_color_black() renders as physical white/silver, so passing dark_mode=false
+     * sets palette[0]=physical black bg and palette[1]=physical white baby/lyrics.
+     */
+    bool effective_dark = (style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? false : dark_mode;
     keylog_canvas_clear(canvas, effective_dark);
 
     keylog_ring_lock();
