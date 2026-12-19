@@ -50,7 +50,7 @@ if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
 config NICE_VIEW_GEM_DEFAULT_PROFILE
     int "Initial central screen profile on boot (0 = Status HUD, 1 = Fullsize Animation)"
     default 0
-    range 0 10
+    range 0 11
 
 config NICE_VIEW_GEM_ANIMATION_MS
     int "Total playback duration of one GIF animation cycle in milliseconds"

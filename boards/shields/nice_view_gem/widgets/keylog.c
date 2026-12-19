@@ -125,6 +125,10 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
         .toast_text = "RECEIPT",
         .is_canvas = true,
     },
+    [KEYLOG_STYLE_CANVAS_CRAWL] = {
+        .toast_text = "CRAWL",
+        .is_canvas = true,
+    },
 };
 
 /* Shared static keystroke history ring buffer (512 events). */

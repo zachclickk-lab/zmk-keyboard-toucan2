@@ -1,8 +1,8 @@
 /*
- * Shared 1-bit LVGL v8 canvas renderer and 5 live-typing canvas styles
+ * Shared 1-bit LVGL v8 canvas renderer and 6 live-typing canvas styles
  * for Toucan 2's 144x168 Sharp MIP central display.
  *
- * Uses a single static 1-bit indexed buffer (~3 KB RAM) reused across all 5
+ * Uses a single static 1-bit indexed buffer (~3 KB RAM) reused across all 6
  * styles, strictly event-driven on key-down, profile switch, or theme toggle
  * (zero polling timers).
  */
@@ -22,7 +22,7 @@
 #define CANVAS_STRIDE        ((CANVAS_W + 7U) / 8U) /* 18 bytes/row */
 #define CANVAS_PALETTE_BYTES (2U * sizeof(lv_color32_t))
 
-/* Single static 1-bit buffer shared by all 5 canvas profiles (~3,032 B). */
+/* Single static 1-bit buffer shared by all 6 canvas profiles (~3,032 B). */
 static LV_ATTRIBUTE_MEM_ALIGN uint8_t
     keylog_canvas_buf[LV_CANVAS_BUF_SIZE_INDEXED_1BIT(CANVAS_W, CANVAS_H)];
 
@@ -371,6 +371,10 @@ static uint16_t event_to_symbol_cp(const struct keylog_event *ev) {
 #define CADENCE_MAX_ROWS  18U
 #define CADENCE_CHUNK_MAX 9U
 
+#define CRAWL_COLS        16U
+#define CRAWL_MAX_LINES   24U
+#define CRAWL_TEXT_MAX    384U
+
 struct recede_line {
     uint8_t len;
     uint16_t cps[RECEDE_COLS];
@@ -382,9 +386,20 @@ struct cadence_row {
     uint16_t cps[CADENCE_CHUNK_MAX];
 };
 
+struct crawl_line {
+    uint8_t len;
+    char ch[CRAWL_COLS];
+};
+
+struct crawl_scratch {
+    struct crawl_line lines[CRAWL_MAX_LINES];
+    char text[CRAWL_TEXT_MAX];
+};
+
 static union {
     struct recede_line recede_lines[RECEDE_MAX_LINES];
     struct cadence_row cadence_rows[CADENCE_MAX_ROWS];
+    struct crawl_scratch crawl;
 } canvas_scratch;
 
 /* ---------------------------------------------------------------------------
@@ -858,6 +873,274 @@ static void render_receipt(uint16_t count) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Canvas Style 6 — Star Wars Opening Crawl ("CRAWL")
+ * True 3D perspective plane projection: every scanline continuously tapers in
+ * both X and Y toward a vanishing point above top-center, with uppercase bold
+ * lettering, word-wrapping, sparse starfield, and Bayer horizon fade-out.
+ * --------------------------------------------------------------------------- */
+struct crawl_glyph_cache {
+    const uint8_t *bmp;
+    uint8_t box_w;
+    uint8_t box_h;
+    int8_t ofs_x;
+    int8_t y_ofs;
+};
+
+static void crawl_push_line(struct crawl_line *lines, uint8_t *head, uint8_t *stored,
+                            const struct crawl_line *src) {
+    lines[*head] = *src;
+    *head = (uint8_t)((*head + 1U) % CRAWL_MAX_LINES);
+    if (*stored < CRAWL_MAX_LINES) {
+        (*stored)++;
+    }
+}
+
+static bool crawl_bayer_keep(int16_t x, int16_t y, uint8_t level) {
+    /* 4x4 Bayer threshold matrix (0..15) for smooth 1-bit horizon fade-out. */
+    static const uint8_t bayer4[4][4] = {
+        {0, 8, 2, 10},
+        {12, 4, 14, 6},
+        {3, 11, 1, 9},
+        {15, 7, 13, 5},
+    };
+    return level > bayer4[y & 3][x & 3];
+}
+
+static void render_crawl(uint16_t count) {
+    struct crawl_line *lines = canvas_scratch.crawl.lines;
+    char *text = canvas_scratch.crawl.text;
+
+    /* Step 1: Build clean editable uppercase text stream (BSPC deletes, ENTER breaks). */
+    uint16_t tlen = 0;
+    uint16_t start = (count > CRAWL_TEXT_MAX) ? (uint16_t)(count - CRAWL_TEXT_MAX) : 0U;
+    for (uint16_t i = start; i < count; i++) {
+        const struct keylog_event *ev = keylog_ring_get_oldest_locked(i);
+        if (ev->kind == KEYLOG_TOK_CHAR) {
+            if (tlen < CRAWL_TEXT_MAX) {
+                char c = ev->ch;
+                if (c >= 'a' && c <= 'z') {
+                    c = (char)(c - 'a' + 'A');
+                }
+                text[tlen++] = c;
+            }
+        } else if (ev->kind == KEYLOG_TOK_SPACE || ev->kind == KEYLOG_TOK_TAB) {
+            if (tlen < CRAWL_TEXT_MAX) {
+                text[tlen++] = ' ';
+            }
+        } else if (ev->kind == KEYLOG_TOK_ENTER) {
+            if (tlen < CRAWL_TEXT_MAX) {
+                text[tlen++] = '\n';
+            }
+        } else if (ev->kind == KEYLOG_TOK_BSPC) {
+            if (tlen > 0U) {
+                tlen--;
+            }
+        }
+    }
+
+    /* Step 2: Word-wrap into 16-column lines (preserves whole words like a movie crawl). */
+    uint8_t head = 0;
+    uint8_t stored = 0;
+    struct crawl_line cur;
+    cur.len = 0;
+
+    uint16_t pos = 0;
+    while (pos < tlen) {
+        if (text[pos] == '\n') {
+            crawl_push_line(lines, &head, &stored, &cur);
+            cur.len = 0;
+            pos++;
+            continue;
+        }
+
+        if (text[pos] == ' ') {
+            if (cur.len > 0U && cur.len < CRAWL_COLS) {
+                cur.ch[cur.len++] = ' ';
+            }
+            pos++;
+            continue;
+        }
+
+        /* Measure contiguous word length. */
+        uint16_t wstart = pos;
+        while (pos < tlen && text[pos] != ' ' && text[pos] != '\n') {
+            pos++;
+        }
+        uint16_t wlen = (uint16_t)(pos - wstart);
+
+        /* If word fits on a fresh line but not the remainder of current line, wrap first. */
+        if (cur.len > 0U && wlen <= CRAWL_COLS && (uint16_t)(cur.len + wlen) > CRAWL_COLS) {
+            while (cur.len > 0U && cur.ch[cur.len - 1U] == ' ') {
+                cur.len--;
+            }
+            crawl_push_line(lines, &head, &stored, &cur);
+            cur.len = 0;
+        }
+
+        /* Append word characters, hard-wrapping only if word itself exceeds CRAWL_COLS. */
+        for (uint16_t k = 0; k < wlen; k++) {
+            if (cur.len >= CRAWL_COLS) {
+                crawl_push_line(lines, &head, &stored, &cur);
+                cur.len = 0;
+            }
+            cur.ch[cur.len++] = text[wstart + k];
+        }
+    }
+
+    /* Push active bottom line (age 0), even if empty so cursor appears at bottom-left. */
+    crawl_push_line(lines, &head, &stored, &cur);
+
+    /* Step 3: Draw sparse deterministic starfield across upper sky. */
+    for (int16_t sy = 2; sy < 140; sy += 3) {
+        uint32_t h = (uint32_t)sy * 2654435761U;
+        if ((h & 3U) == 0U) {
+            int16_t sx = (int16_t)((h >> 8) % (uint32_t)CANVAS_W);
+            keylog_canvas_draw_pixel(sx, sy, true);
+        }
+    }
+
+    /*
+     * Step 4: True 3D perspective plane rasterizer.
+     *
+     * Tilted plane vanishing point sits at (x_c = 72, y_vp = -56).
+     * For each screen scanline y in [6..165]:
+     *   - dy     = y - y_vp  (ranges 62..221; linear in screen y)
+     *   - scale  = dy / H_vp (ranges 0.28..1.00)
+     *   - v(y)   = V_scale * (H_vp / dy - 1)   (virtual plane distance from bottom)
+     *   - u(x,y) = (x - 72) * (U_half / (X_bot_half * scale))
+     */
+    const int32_t y_vp = -56;
+    const int32_t y_bot = 165;
+    const int32_t h_vp = y_bot - y_vp; /* 221 */
+    const int32_t v_scale = 221;
+    const int32_t v_line_pitch = 15;   /* 10 virtual px glyph + 5 virtual px line gap */
+    const int32_t v_glyph_h = 10;
+    const int32_t u_total_w = (int32_t)CRAWL_COLS * 8; /* 128 virtual px */
+    const int32_t x_bot_half = 70;     /* 140px wide at bottom edge */
+    const lv_font_t *font = &lv_font_unscii_8;
+
+    int16_t cached_age = -1;
+    struct crawl_glyph_cache gcache[CRAWL_COLS];
+    uint8_t cached_len = 0;
+    int32_t cached_u_start = 0;
+    bool cached_has_cursor = false;
+
+    for (int16_t y = 6; y <= y_bot; y++) {
+        int32_t dy = (int32_t)y - y_vp;
+        /* Virtual plane coordinate v >= 0 (increases upward into the distance). */
+        int32_t v = (v_scale * (h_vp - dy)) / dy;
+        int32_t age = v / v_line_pitch;
+        int32_t v_in_line = v - age * v_line_pitch;
+
+        if (age < 0 || age >= (int32_t)stored || v_in_line < 0 || v_in_line >= v_glyph_h) {
+            continue;
+        }
+
+        /* Horizon fade-out in top 24px (y = 6..29) so receding lines dissolve into space. */
+        uint8_t fade_lvl = 16U;
+        if (y < 30) {
+            fade_lvl = (uint8_t)(((y - 6) * 16) / 24);
+            if (fade_lvl == 0U) {
+                continue;
+            }
+        }
+
+        /* Refresh per-line glyph cache only when scanline enters a new text row. */
+        if ((int16_t)age != cached_age) {
+            cached_age = (int16_t)age;
+            uint8_t idx =
+                (uint8_t)((head + CRAWL_MAX_LINES - 1U - (uint8_t)age) % CRAWL_MAX_LINES);
+            const struct crawl_line *line = &lines[idx];
+            cached_len = line->len;
+            cached_has_cursor = (age == 0 && cached_len < CRAWL_COLS);
+
+            /* Active line (age 0) stays left-aligned; committed lines center in the trapezoid. */
+            if (age == 0) {
+                cached_u_start = 0;
+            } else {
+                int32_t line_u_w = (int32_t)cached_len * 8;
+                cached_u_start = (u_total_w - line_u_w) / 2;
+            }
+
+            for (uint8_t c = 0; c < cached_len; c++) {
+                lv_font_glyph_dsc_t dsc;
+                uint32_t cp = (uint8_t)line->ch[c];
+                if (lv_font_get_glyph_dsc(font, &dsc, cp, 0) && dsc.box_w > 0U &&
+                    dsc.box_h > 0U) {
+                    gcache[c].bmp = lv_font_get_glyph_bitmap(font, cp);
+                    gcache[c].box_w = (uint8_t)dsc.box_w;
+                    gcache[c].box_h = (uint8_t)dsc.box_h;
+                    gcache[c].ofs_x = (int8_t)dsc.ofs_x;
+                    gcache[c].y_ofs = (int8_t)((int16_t)font->line_height -
+                                               (int16_t)font->base_line - (int16_t)dsc.box_h -
+                                               dsc.ofs_y);
+                } else {
+                    gcache[c].bmp = NULL;
+                    gcache[c].box_w = 0;
+                    gcache[c].box_h = 0;
+                    gcache[c].ofs_x = 0;
+                    gcache[c].y_ofs = 0;
+                }
+            }
+        }
+
+        if (cached_len == 0U && !cached_has_cursor) {
+            continue;
+        }
+
+        /* Map v_in_line (0..v_glyph_h-1, bottom-up) to font row (0..7, top-down). */
+        int16_t glyph_y = (int16_t)(((v_glyph_h - 1 - v_in_line) * 8) / v_glyph_h);
+
+        /* Perspective half-width of the trapezoid at this scanline y. */
+        int32_t half_w = (x_bot_half * dy) / h_vp;
+        if (half_w <= 2) {
+            continue;
+        }
+        int16_t x_left = (int16_t)(72 - half_w);
+        int16_t x_right = (int16_t)(72 + half_w);
+        if (x_left < 0) {
+            x_left = 0;
+        }
+        if (x_right > CANVAS_W) {
+            x_right = CANVAS_W;
+        }
+
+        /* Fixed-point (8 fractional bits) u stepping across [x_left..x_right). */
+        int32_t span_x = (int32_t)(2 * half_w);
+        int32_t du_fp = (u_total_w << 8) / span_x;
+        int32_t u_fp = ((int32_t)(x_left - (72 - half_w)) * du_fp);
+
+        for (int16_t x = x_left; x < x_right; x++, u_fp += du_fp) {
+            int32_t u = (u_fp >> 8) - cached_u_start;
+            if (u < 0) {
+                continue;
+            }
+            int32_t col = u >> 3;
+            int32_t gx = u & 7;
+
+            bool lit = false;
+            if (col < (int32_t)cached_len) {
+                const struct crawl_glyph_cache *g = &gcache[col];
+                if (g->bmp != NULL) {
+                    int16_t bx = (int16_t)gx - (int16_t)g->ofs_x;
+                    int16_t by = glyph_y - (int16_t)g->y_ofs;
+                    if (bx >= 0 && bx < (int16_t)g->box_w && by >= 0 && by < (int16_t)g->box_h) {
+                        uint32_t bit_idx = (uint32_t)by * (uint32_t)g->box_w + (uint32_t)bx;
+                        lit = (g->bmp[bit_idx >> 3] & (uint8_t)(0x80U >> (bit_idx & 7U))) != 0U;
+                    }
+                }
+            } else if (cached_has_cursor && col == (int32_t)cached_len && gx < 6) {
+                lit = true;
+            }
+
+            if (lit && (fade_lvl >= 16U || crawl_bayer_keep(x, y, fade_lvl))) {
+                keylog_canvas_draw_pixel(x, y, true);
+            }
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------
  * Public canvas lifecycle & dispatch
  * --------------------------------------------------------------------------- */
 
@@ -895,6 +1178,9 @@ void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dar
         break;
     case KEYLOG_STYLE_CANVAS_RECEIPT:
         render_receipt(count);
+        break;
+    case KEYLOG_STYLE_CANVAS_CRAWL:
+        render_crawl(count);
         break;
     default:
         break;
