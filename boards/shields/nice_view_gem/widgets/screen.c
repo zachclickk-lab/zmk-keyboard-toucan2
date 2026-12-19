@@ -187,6 +187,8 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     [SCREEN_PROFILE_CANVAS_RECEIPT] =
         KEYLOG_PROFILE_ENTRY("cv_receipt", KEYLOG_STYLE_CANVAS_RECEIPT),
     [SCREEN_PROFILE_CANVAS_CRAWL] = KEYLOG_PROFILE_ENTRY("cv_crawl", KEYLOG_STYLE_CANVAS_CRAWL),
+    [SCREEN_PROFILE_CANVAS_DANCING_BABY] =
+        KEYLOG_PROFILE_ENTRY("cv_baby", KEYLOG_STYLE_CANVAS_DANCING_BABY),
     /* --- End 1-Bit Canvas Showcase --- */
 };
 
@@ -535,6 +537,7 @@ static void activity_display_work_cb(struct k_work *work) {
                 lv_anim_del(widget->anim_obj, NULL);
             }
             if (screen_profiles[active_profile].is_keylog) {
+                keylog_widget_set_paused(&widget->keylog, true);
                 keylog_widget_refresh(&widget->keylog);
             }
         }
@@ -553,6 +556,7 @@ static void activity_display_work_cb(struct k_work *work) {
 #endif
 
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            keylog_widget_set_paused(&widget->keylog, false);
             if (was_sleeping) {
                 apply_active_profile_to_widget(widget);
             } else if (active_profile == SCREEN_PROFILE_ANIMATION) {

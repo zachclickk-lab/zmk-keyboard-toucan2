@@ -48,6 +48,7 @@ enum keylog_style_id {
     KEYLOG_STYLE_CANVAS_CADENCE,
     KEYLOG_STYLE_CANVAS_RECEIPT,
     KEYLOG_STYLE_CANVAS_CRAWL,
+    KEYLOG_STYLE_CANVAS_DANCING_BABY,
 
     KEYLOG_STYLE_COUNT
 };
@@ -59,9 +60,11 @@ struct keylog_widget {
     lv_obj_t *canvas;
     lv_obj_t *toast_lbl;
     lv_timer_t *toast_timer;
+    lv_timer_t *baby_timer;
     enum keylog_style_id style;
     bool dark_mode;
     bool visible;
+    bool anim_paused;
 };
 
 /* Initialize shared LVGL container (144x168) for keylog showcase profiles. */
@@ -73,8 +76,11 @@ void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, b
 /* Update runtime Light/Dark polarity on an active keylog wall (optionally showing toast). */
 void keylog_widget_set_theme(struct keylog_widget *kw, bool dark_mode, bool show_toast);
 
-/* Hide the keylog wall and cancel any active toast timer. */
+/* Hide the keylog wall and cancel any active toast/animation timers. */
 void keylog_widget_leave(struct keylog_widget *kw);
+
+/* Pause or resume any active canvas animation timer (e.g., on IDLE / ACTIVE). */
+void keylog_widget_set_paused(struct keylog_widget *kw, bool paused);
 
 /* Re-render the active keylog wall from the shared 512-event ring buffer. */
 void keylog_widget_refresh(struct keylog_widget *kw);

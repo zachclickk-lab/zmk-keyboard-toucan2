@@ -13,6 +13,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <zephyr/sys/atomic.h>
+
+#include "../assets/dancing_baby_frames.h"
 #include "../assets/keylog_fonts.h"
 #include "keylog_canvas.h"
 #include "util.h"
@@ -1141,6 +1144,224 @@ static void render_crawl(uint16_t count) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Style 7: Dancing Baby + Keypress-Driven Stepped Lyrics ("Hacker Typer")
+ * --------------------------------------------------------------------------- */
+
+/*
+ * ===========================================================================
+ * EDITABLE LYRICS STRING
+ * Paste your full lyric text inside the quotes below. Any newlines are
+ * rendered as spaces, and the stream wraps seamlessly from end to start.
+ * ===========================================================================
+ */
+static const char BABY_LYRICS_TEXT[] =
+    "Ooga-chaka, ooga-ooga, ooga-chaka, ooga-ooga! "
+    "I can't stop this feeling deep inside of me. "
+    "Girl, you just don't realize what you do to me. "
+    "When you hold me in your arms so tight, "
+    "you let me know everything's all right. "
+    "I'm hooked on a feeling! ";
+
+struct baby_lyric_row {
+    uint8_t x;
+    uint8_t y;
+    uint8_t max_chars;
+};
+
+/*
+ * Explicit stepped row-width table around the 80x134 bottom-right dancing baby
+ * sprite (anchored at x=62, y=32) using 6x8 monospace glyphs (line pitch 9px)
+ * with a >= 3px visual gutter from the baby's union silhouette across all 16 frames.
+ */
+static const struct baby_lyric_row baby_lyric_rows[] = {
+    { 4,   4, 22 },
+    { 4,  13, 22 },
+    { 4,  22, 22 },
+    { 4,  31, 12 },
+    { 4,  40, 11 },
+    { 4,  49, 11 },
+    { 4,  58, 12 },
+    { 4,  67, 10 },
+    { 4,  76,  9 },
+    { 4,  85,  9 },
+    { 4,  94,  9 },
+    { 4, 103, 10 },
+    { 4, 112, 10 },
+    { 4, 121, 11 },
+    { 4, 130, 13 },
+    { 4, 139, 12 },
+    { 4, 148, 11 },
+    { 4, 157, 11 },
+};
+
+#define BABY_LYRIC_ROW_COUNT (sizeof(baby_lyric_rows) / sizeof(baby_lyric_rows[0]))
+#define BABY_LYRIC_TOTAL_CAP 227U /* Sum of max_chars across all 18 rows */
+
+static atomic_t baby_active = ATOMIC_INIT(0);
+static atomic_t lyric_cursor_atomic = ATOMIC_INIT(0);
+static size_t lyric_window_start = 0U;
+static uint8_t baby_frame_idx = 0;
+
+void keylog_canvas_baby_set_active(bool active) {
+    atomic_set(&baby_active, active ? 1 : 0);
+}
+
+bool keylog_canvas_baby_on_keypress(void) {
+    if (atomic_get(&baby_active) == 0) {
+        return false;
+    }
+    atomic_inc(&lyric_cursor_atomic);
+    return true;
+}
+
+void keylog_canvas_baby_advance_frame(void) {
+    baby_frame_idx = (uint8_t)((baby_frame_idx + 1U) % DANCING_BABY_FRAME_COUNT);
+}
+
+static char baby_lyric_char_at(size_t idx, size_t lyric_len) {
+    char ch = BABY_LYRICS_TEXT[idx % lyric_len];
+    if (ch == '\r' || ch == '\n') {
+        return ' ';
+    }
+    return ch;
+}
+
+static bool baby_is_break_punct(char ch) {
+    return (ch == '-' || ch == ',' || ch == '.' || ch == '!' || ch == '?' || ch == ';' ||
+            ch == ':');
+}
+
+/*
+ * Word-wrap a single stepped row starting at `start` up to `limit_end`:
+ * - Trims leading spaces so wrapped lines sit flush at x=4.
+ * - Breaks at the last space (or breakable punctuation) that fits within max_chars.
+ * - Hard-breaks mid-word only if a single word exceeds max_chars.
+ */
+static void baby_wrap_next_row(size_t start, size_t limit_end, size_t lyric_len, uint8_t max_chars,
+                               size_t *out_draw_start, uint8_t *out_draw_len,
+                               size_t *out_next_start) {
+    while (start < limit_end && baby_lyric_char_at(start, lyric_len) == ' ') {
+        start++;
+    }
+
+    *out_draw_start = start;
+    size_t avail = limit_end - start;
+    if (avail == 0U || max_chars == 0U) {
+        *out_draw_len = 0U;
+        *out_next_start = start;
+        return;
+    }
+
+    if (avail <= (size_t)max_chars) {
+        *out_draw_len = (uint8_t)avail;
+        *out_next_start = start + avail;
+        return;
+    }
+
+    /* Word ends cleanly right at max_chars. */
+    if (baby_lyric_char_at(start + max_chars, lyric_len) == ' ') {
+        *out_draw_len = max_chars;
+        *out_next_start = start + max_chars + 1U;
+        return;
+    }
+
+    /* Break at the last space that fits within max_chars. */
+    for (uint8_t k = (uint8_t)(max_chars - 1U); k > 0U; k--) {
+        if (baby_lyric_char_at(start + k, lyric_len) == ' ') {
+            *out_draw_len = k;
+            *out_next_start = start + k + 1U;
+            return;
+        }
+    }
+
+    /* Fallback: break after the last punctuation character that fits. */
+    for (int16_t k = (int16_t)max_chars - 1; k >= 0; k--) {
+        if (baby_is_break_punct(baby_lyric_char_at(start + (size_t)k, lyric_len))) {
+            *out_draw_len = (uint8_t)(k + 1);
+            *out_next_start = start + (size_t)k + 1U;
+            return;
+        }
+    }
+
+    /* Single word longer than max_chars: hard-break. */
+    *out_draw_len = max_chars;
+    *out_next_start = start + max_chars;
+}
+
+static void render_dancing_baby(void) {
+    size_t lyric_len = sizeof(BABY_LYRICS_TEXT) - 1U;
+    size_t lyric_cursor = (size_t)(uint32_t)atomic_get(&lyric_cursor_atomic);
+
+    if (lyric_cursor < lyric_window_start) {
+        lyric_window_start = 0U;
+    }
+
+    /* 1. Word-wrap stepped lyric rows; scroll upward by exact row-0 length when full. */
+    if (lyric_len > 0U && lyric_cursor > 0U) {
+        size_t row_starts[BABY_LYRIC_ROW_COUNT];
+        uint8_t row_lens[BABY_LYRIC_ROW_COUNT];
+        size_t active_rows = 0U;
+
+        for (;;) {
+            size_t pos = lyric_window_start;
+            size_t row0_next = pos;
+            active_rows = 0U;
+
+            for (size_t r = 0U; r < BABY_LYRIC_ROW_COUNT; r++) {
+                size_t draw_start = pos;
+                uint8_t draw_len = 0U;
+                size_t next_pos = pos;
+
+                baby_wrap_next_row(pos, lyric_cursor, lyric_len, baby_lyric_rows[r].max_chars,
+                                   &draw_start, &draw_len, &next_pos);
+                row_starts[r] = draw_start;
+                row_lens[r] = draw_len;
+                active_rows = r + 1U;
+
+                if (r == 0U) {
+                    row0_next = next_pos;
+                }
+                pos = next_pos;
+                if (pos >= lyric_cursor) {
+                    break;
+                }
+            }
+
+            if (pos >= lyric_cursor || row0_next <= lyric_window_start) {
+                break;
+            }
+            lyric_window_start = row0_next;
+        }
+
+        for (size_t r = 0U; r < active_rows; r++) {
+            const struct baby_lyric_row *row = &baby_lyric_rows[r];
+            size_t start = row_starts[r];
+            uint8_t len = row_lens[r];
+            for (uint8_t c = 0U; c < len; c++) {
+                char ch = baby_lyric_char_at(start + c, lyric_len);
+                if (ch != ' ') {
+                    keylog_canvas_draw_glyph(&keylog_font_6x8,
+                                             (int16_t)(row->x + (int16_t)c * 6),
+                                             (int16_t)row->y, (uint8_t)ch, 1U, false);
+                }
+            }
+        }
+    }
+
+    /* 2. Blit active 1-bit dancing baby frame into bottom-right zone. */
+    const uint8_t *frame = dancing_baby_frames[baby_frame_idx];
+    for (uint16_t sy = 0U; sy < DANCING_BABY_H; sy++) {
+        const uint8_t *src_row = &frame[(size_t)sy * DANCING_BABY_STRIDE];
+        int16_t dy = (int16_t)(DANCING_BABY_Y + (int16_t)sy);
+        for (uint16_t sx = 0U; sx < DANCING_BABY_W; sx++) {
+            if ((src_row[sx >> 3] & (uint8_t)(0x80U >> (sx & 7U))) != 0U) {
+                keylog_canvas_draw_pixel((int16_t)(DANCING_BABY_X + (int16_t)sx), dy, true);
+            }
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------
  * Public canvas lifecycle & dispatch
  * --------------------------------------------------------------------------- */
 
@@ -1158,7 +1379,9 @@ void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dar
         return;
     }
 
-    keylog_canvas_clear(canvas, dark_mode);
+    /* Dancing Baby profile is locked to Dark Mode (light ink on solid black background). */
+    bool effective_dark = (style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? true : dark_mode;
+    keylog_canvas_clear(canvas, effective_dark);
 
     keylog_ring_lock();
     uint16_t count = keylog_ring_count_locked();
@@ -1181,6 +1404,9 @@ void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dar
         break;
     case KEYLOG_STYLE_CANVAS_CRAWL:
         render_crawl(count);
+        break;
+    case KEYLOG_STYLE_CANVAS_DANCING_BABY:
+        render_dancing_baby();
         break;
     default:
         break;

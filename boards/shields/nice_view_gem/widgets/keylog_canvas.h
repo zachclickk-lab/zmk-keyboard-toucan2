@@ -19,5 +19,10 @@ void keylog_canvas_draw_glyph(const lv_font_t *font, int16_t x, int16_t y, uint3
 /* Create the shared 144x168 1-bit LVGL canvas inside parent (hidden by default). */
 lv_obj_t *keylog_canvas_create(lv_obj_t *parent);
 
-/* Render one of the 6 live-typing canvas styles from the shared ring buffer. */
+/* Render one of the live-typing canvas styles from the shared ring buffer. */
 void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dark_mode);
+
+/* Dancing Baby + Hacker-Typer stepped lyrics state controls. */
+void keylog_canvas_baby_set_active(bool active);
+bool keylog_canvas_baby_on_keypress(void);
+void keylog_canvas_baby_advance_frame(void);

@@ -18,6 +18,7 @@
 #include <zmk/hid.h>
 #include <zmk/keys.h>
 
+#include "../assets/dancing_baby_frames.h"
 #include "../assets/keylog_fonts.h"
 #include "keylog.h"
 #include "keylog_canvas.h"
@@ -127,6 +128,10 @@ static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
     },
     [KEYLOG_STYLE_CANVAS_CRAWL] = {
         .toast_text = "CRAWL",
+        .is_canvas = true,
+    },
+    [KEYLOG_STYLE_CANVAS_DANCING_BABY] = {
+        .toast_text = "BABY",
         .is_canvas = true,
     },
 };
@@ -409,6 +414,9 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     /* A real key was pressed while any modifier was down -> cancel standalone mod tap. */
     pending_mod_kc = 0;
 
+    /* Advance Dancing Baby Hacker-Typer lyric cursor on every non-modifier key-down. */
+    bool baby_advanced = keylog_canvas_baby_on_keypress();
+
     zmk_mod_flags_t mods =
         ev->implicit_modifiers | ev->explicit_modifiers | zmk_hid_get_explicit_mods();
     bool shifted = (mods & MOD_MASK_SHIFT) != 0;
@@ -416,6 +424,13 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     struct keylog_event resolved;
     if (hid_to_event(ev->keycode, shifted, &resolved)) {
         ring_push(resolved.kind, resolved.ch);
+    } else if (baby_advanced) {
+        k_mutex_lock(&keylog_mutex, K_FOREVER);
+        keylog_notify_cb_t cb = notify_cb;
+        k_mutex_unlock(&keylog_mutex);
+        if (cb != NULL) {
+            cb();
+        }
     }
 
     return ZMK_EV_EVENT_BUBBLE;
@@ -560,6 +575,37 @@ static void cancel_toast_timer(struct keylog_widget *kw) {
     }
 }
 
+static void stop_baby_timer(struct keylog_widget *kw) {
+    if (kw->baby_timer != NULL) {
+        lv_timer_del(kw->baby_timer);
+        kw->baby_timer = NULL;
+    }
+}
+
+static void baby_timer_cb(lv_timer_t *timer) {
+    struct keylog_widget *kw = (struct keylog_widget *)timer->user_data;
+    if (kw == NULL || !kw->visible || kw->anim_paused ||
+        kw->style != KEYLOG_STYLE_CANVAS_DANCING_BABY) {
+        return;
+    }
+    keylog_canvas_baby_advance_frame();
+    keylog_canvas_render(kw->canvas, kw->style, kw->dark_mode);
+}
+
+static void sync_baby_timer(struct keylog_widget *kw) {
+    bool should_run =
+        (kw != NULL && kw->visible && !kw->anim_paused &&
+         kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY);
+
+    if (should_run) {
+        if (kw->baby_timer == NULL) {
+            kw->baby_timer = lv_timer_create(baby_timer_cb, DANCING_BABY_FRAME_MS, kw);
+        }
+    } else if (kw != NULL) {
+        stop_baby_timer(kw);
+    }
+}
+
 static void toast_timer_cb(lv_timer_t *timer) {
     struct keylog_widget *kw = (struct keylog_widget *)timer->user_data;
     if (kw != NULL) {
@@ -586,8 +632,10 @@ static void show_toast(struct keylog_widget *kw, const char *text) {
 }
 
 static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_style_spec *spec) {
-    lv_color_t bg = kw->dark_mode ? lv_color_black() : lv_color_white();
-    lv_color_t fg = kw->dark_mode ? lv_color_white() : lv_color_black();
+    bool effective_dark =
+        (kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? true : kw->dark_mode;
+    lv_color_t bg = effective_dark ? lv_color_black() : lv_color_white();
+    lv_color_t fg = effective_dark ? lv_color_white() : lv_color_black();
 
     lv_obj_set_style_bg_color(kw->container, bg, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
@@ -779,10 +827,12 @@ void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, b
     kw->style = style;
     kw->dark_mode = dark_mode;
     kw->visible = true;
+    keylog_canvas_baby_set_active(style == KEYLOG_STYLE_CANVAS_DANCING_BABY);
 
     apply_style_visuals(kw, spec);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
     keylog_widget_refresh(kw);
+    sync_baby_timer(kw);
     show_toast(kw, spec->toast_text);
 }
 
@@ -792,6 +842,10 @@ void keylog_widget_set_theme(struct keylog_widget *kw, bool dark_mode, bool show
     }
 
     kw->dark_mode = dark_mode;
+    /* Dancing Baby profile is locked to Dark Mode; ignore runtime theme toggles visually. */
+    if (kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY) {
+        return;
+    }
     apply_style_visuals(kw, &style_specs[kw->style]);
     keylog_widget_refresh(kw);
     if (show_theme_toast) {
@@ -805,9 +859,19 @@ void keylog_widget_leave(struct keylog_widget *kw) {
     }
 
     cancel_toast_timer(kw);
+    stop_baby_timer(kw);
+    keylog_canvas_baby_set_active(false);
     if (kw->toast_lbl != NULL) {
         lv_obj_add_flag(kw->toast_lbl, LV_OBJ_FLAG_HIDDEN);
     }
     lv_obj_add_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
     kw->visible = false;
+}
+
+void keylog_widget_set_paused(struct keylog_widget *kw, bool paused) {
+    if (kw == NULL) {
+        return;
+    }
+    kw->anim_paused = paused;
+    sync_baby_timer(kw);
 }
