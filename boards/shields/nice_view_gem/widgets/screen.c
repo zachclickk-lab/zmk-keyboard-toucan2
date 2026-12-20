@@ -43,13 +43,10 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include "layer.h"
 #endif
 
+#include "screen.h"
 #ifdef SCREEN_HAS_GIF
 #include "../assets/custom_animations.h"
 #endif
-#ifdef SCREEN_HAS_KEYLOG_WIDGET
-#include "keylog.h"
-#endif
-#include "screen.h"
 #include "sleep.h"
 
 static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
