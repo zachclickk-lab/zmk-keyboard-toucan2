@@ -9,13 +9,13 @@
 #define PORTRAIT_BYTES       3024U
 
 /* Exact overlay center coordinates measured on the 144x168 portrait bitmap */
-#define LEFT_BATT_X          29
-#define LEFT_BATT_Y          126
-#define RIGHT_BATT_X         73
-#define RIGHT_BATT_Y         137
+#define LEFT_BATT_X          37
+#define LEFT_BATT_Y          130
+#define RIGHT_BATT_X         77
+#define RIGHT_BATT_Y         144
 
 /* Elliptical Bluetooth halo arc centered directly above the wig crown */
-#define BT_ARC_CX            85
+#define BT_ARC_CX            88
 #define BT_ARC_CY            29
 #define BT_ARC_RX            46
 #define BT_ARC_RY            20
