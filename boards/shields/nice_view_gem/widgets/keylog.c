@@ -1175,15 +1175,19 @@ bool keylog_widget_toggle_procedural_theme(struct keylog_widget *kw, bool dark_m
     if (kw == NULL || kw->container == NULL || !kw->visible) {
         return false;
     }
-    bool toggled = procedural_handle_toggle_theme(dark_mode);
-    if (!toggled) {
+    enum procedural_theme_result res = procedural_handle_toggle_theme(dark_mode);
+    if (res == PROC_THEME_REPURPOSED) {
         /* Active mode (e.g., falling_sand) repurposed &toggle_theme as wind-gust clear. */
         return false;
     }
     kw->dark_mode = dark_mode;
     apply_shared_canvas_visuals(kw, dark_mode);
     if (show_theme_toast) {
-        show_toast(kw, dark_mode ? "DARK" : "LIGHT");
+        if (res == PROC_THEME_RESET) {
+            show_toast(kw, "RESET");
+        } else {
+            show_toast(kw, dark_mode ? "DARK" : "LIGHT");
+        }
     }
     return true;
 }

@@ -18,6 +18,12 @@ enum procedural_mode_id {
     PROC_MODE_COUNT,
 };
 
+enum procedural_theme_result {
+    PROC_THEME_REPURPOSED = 0, /* Mode repurposed &toggle_theme (e.g., falling_sand wind gust) */
+    PROC_THEME_TOGGLED,        /* Normal Light/Dark theme inversion */
+    PROC_THEME_RESET,          /* Double-tap reset of session counters (theme restored) */
+};
+
 /*
  * Enter a procedural 1-bit display mode using the shared 144x168 canvas.
  * Must be called from the ZMK display work queue.
@@ -32,11 +38,13 @@ void procedural_enter(lv_obj_t *canvas, enum procedural_mode_id mode,
 void procedural_leave(void);
 
 /*
- * Update Light/Dark polarity for the active procedural mode.
- * Returns true if the theme was toggled, or false if the active mode
- * repurposed &toggle_theme (e.g., falling_sand wind-gust clear).
+ * Handle &toggle_theme for the active procedural mode:
+ * - falling_sand: triggers wind-gust clear (returns PROC_THEME_REPURPOSED)
+ * - odometer_wpm / heatmap_36: single tap toggles theme (PROC_THEME_TOGGLED);
+ *   double tap within 450 ms resets session counters (PROC_THEME_RESET)
+ * - seismograph: toggles theme (PROC_THEME_TOGGLED)
  */
-bool procedural_handle_toggle_theme(bool dark_mode);
+enum procedural_theme_result procedural_handle_toggle_theme(bool dark_mode);
 
 /*
  * Pause or resume procedural timers (e.g., Mouse layer active or ZMK IDLE/SLEEP).

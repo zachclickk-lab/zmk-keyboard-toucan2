@@ -43,10 +43,12 @@
 #define ODO_ROLL_TICK_MS     66U   /* ~15 Hz for 3-frame mechanical drum roll */
 #define WPM_BUCKET_TICK_MS   1000U /* 1 Hz sparkline bucket shift while active */
 #define SAND_TICK_MS         71U   /* ~14 Hz */
+#define DOUBLE_TAP_RESET_MS  450LL /* Double-tap &toggle_theme window for session reset */
 
 /* ---------------------------------------------------------------------------
- * Compact 3x5 bitmap font (ASCII 0x20..0x5F) + bold 6x9 odometer numerals
+ * Compact 3x5 bitmap font (used at 2x = 6x10 px for bold headers/badges)
  * --------------------------------------------------------------------------- */
+#if defined(SCREEN_ENABLE_FALLING_SAND) || defined(SCREEN_ENABLE_HEATMAP_36)
 #define PG3X5(r0, r1, r2, r3, r4)                                                                  \
     ((uint16_t)((((uint16_t)(r0) & 7U) << 12) | (((uint16_t)(r1) & 7U) << 9) |                     \
                 (((uint16_t)(r2) & 7U) << 6) | (((uint16_t)(r3) & 7U) << 3) |                      \
@@ -70,6 +72,102 @@ static const uint16_t proc_font_3x5[64] = {
     PG3X5(5, 5, 2, 5, 5), PG3X5(5, 5, 2, 2, 2), PG3X5(7, 1, 2, 4, 7), PG3X5(3, 2, 2, 2, 3),
     PG3X5(4, 4, 2, 1, 1), PG3X5(6, 2, 2, 2, 6), PG3X5(2, 5, 0, 0, 0), PG3X5(0, 0, 0, 0, 7),
 };
+#endif
+
+/* ---------------------------------------------------------------------------
+ * Crisp 5x7 bitmap font (5px wide x 7px tall, 6px advance) for high MIP legibility
+ * --------------------------------------------------------------------------- */
+#if defined(SCREEN_ENABLE_SEISMOGRAPH) || defined(SCREEN_ENABLE_ODOMETER_WPM) ||                   \
+    defined(SCREEN_ENABLE_HEATMAP_36)
+static const uint8_t proc_font_5x7_digits[10][7] = {
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, /* 0 */
+    {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, /* 1 */
+    {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F}, /* 2 */
+    {0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E}, /* 3 */
+    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, /* 4 */
+    {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}, /* 5 */
+    {0x0E, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x0E}, /* 6 */
+    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, /* 7 */
+    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, /* 8 */
+    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}, /* 9 */
+};
+
+static const uint8_t proc_font_5x7_upper[26][7] = {
+    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, /* A */
+    {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}, /* B */
+    {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}, /* C */
+    {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}, /* D */
+    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}, /* E */
+    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}, /* F */
+    {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}, /* G */
+    {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, /* H */
+    {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, /* I */
+    {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}, /* J */
+    {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}, /* K */
+    {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}, /* L */
+    {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}, /* M */
+    {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}, /* N */
+    {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, /* O */
+    {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}, /* P */
+    {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}, /* Q */
+    {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}, /* R */
+    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}, /* S */
+    {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, /* T */
+    {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, /* U */
+    {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}, /* V */
+    {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11}, /* W */
+    {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}, /* X */
+    {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}, /* Y */
+    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}, /* Z */
+};
+
+static const uint8_t *lookup_5x7(char c) {
+    static const uint8_t sym_pct[7] = {0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13};
+    static const uint8_t sym_plus[7] = {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00};
+    static const uint8_t sym_minus[7] = {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00};
+    static const uint8_t sym_colon[7] = {0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00};
+
+    if (c >= 'a' && c <= 'z') {
+        c = (char)(c - 'a' + 'A');
+    }
+    if (c >= '0' && c <= '9') {
+        return proc_font_5x7_digits[c - '0'];
+    }
+    if (c >= 'A' && c <= 'Z') {
+        return proc_font_5x7_upper[c - 'A'];
+    }
+    switch (c) {
+    case '%':
+        return sym_pct;
+    case '+':
+        return sym_plus;
+    case '-':
+        return sym_minus;
+    case ':':
+        return sym_colon;
+    default:
+        return NULL;
+    }
+}
+
+static void draw_text_5x7(const char *str, int16_t x, int16_t y, bool on) {
+    int16_t cx = x;
+    while (*str != '\0') {
+        const uint8_t *rows = lookup_5x7(*str++);
+        if (rows != NULL) {
+            for (int16_t r = 0; r < 7; r++) {
+                uint8_t bits = rows[r];
+                for (int16_t c = 0; c < 5; c++) {
+                    if (bits & (0x10U >> c)) {
+                        keylog_canvas_draw_pixel((int16_t)(cx + c), (int16_t)(y + r), on);
+                    }
+                }
+            }
+        }
+        cx = (int16_t)(cx + 6);
+    }
+}
+#endif
 
 #ifdef SCREEN_ENABLE_ODOMETER_WPM
 static const uint8_t proc_digits_6x9[10][9] = {
@@ -101,8 +199,6 @@ static const char *get_layer_full_name(uint8_t idx) {
 /*
  * Map Toucan 2 physical 42-key position (0..41) -> 36 active key index (0..35),
  * or -1 for disabled outer pinky positions (0, 11, 12, 23, 24, 35).
- *   Left 3x5:  0..14   Left Thumbs:  15..17
- *   Right 3x5: 18..32  Right Thumbs: 33..35
  */
 static int8_t pos42_to_idx36(uint32_t pos) {
     if (pos >= 1U && pos <= 5U) {
@@ -151,7 +247,8 @@ static const uint8_t col10_to_sand_x[10] = {3, 7, 12, 17, 21, 26, 30, 35, 40, 44
 /* ---------------------------------------------------------------------------
  * Shared drawing helpers (exact parity with local_preview/toucan_preview.html)
  * --------------------------------------------------------------------------- */
-static void draw_text_3x5(const char *str, int16_t x, int16_t y, bool on, uint8_t scale) {
+#if defined(SCREEN_ENABLE_FALLING_SAND) || defined(SCREEN_ENABLE_HEATMAP_36)
+static void draw_text_3x5_scaled(const char *str, int16_t x, int16_t y, bool on, uint8_t scale) {
     int16_t cx = x;
     while (*str != '\0') {
         uint8_t ch = (uint8_t)*str++;
@@ -164,13 +261,9 @@ static void draw_text_3x5(const char *str, int16_t x, int16_t y, bool on, uint8_
                 uint8_t bits = (uint8_t)((g >> ((4 - r) * 3)) & 7U);
                 for (int16_t c = 0; c < 3; c++) {
                     if (bits & (4U >> c)) {
-                        if (scale == 1U) {
-                            keylog_canvas_draw_pixel((int16_t)(cx + c), (int16_t)(y + r), on);
-                        } else {
-                            keylog_canvas_fill_rect((int16_t)(cx + c * (int16_t)scale),
-                                                    (int16_t)(y + r * (int16_t)scale), scale, scale,
-                                                    on);
-                        }
+                        keylog_canvas_fill_rect((int16_t)(cx + c * (int16_t)scale),
+                                                (int16_t)(y + r * (int16_t)scale), scale, scale,
+                                                on);
                     }
                 }
             }
@@ -178,37 +271,39 @@ static void draw_text_3x5(const char *str, int16_t x, int16_t y, bool on, uint8_
         cx = (int16_t)(cx + 4 * (int16_t)scale);
     }
 }
+#endif
 
-/* Minimal 5-channel Bluetooth indicator (23x3 px) */
-static void draw_bt_dots(int16_t x, int16_t y, uint8_t active_idx, bool connected) {
+/* Minimal 5-channel Bluetooth indicator (dot_size 4 -> 28x4 px, dot_size 5 -> 33x5 px) */
+static void draw_bt_dots(int16_t x, int16_t y, uint8_t active_idx, bool connected,
+                         int16_t dot_size) {
+    int16_t step = (int16_t)(dot_size + 2);
     for (uint8_t i = 0U; i < 5U; i++) {
-        int16_t dx = (int16_t)(x + i * 5U);
+        int16_t dx = (int16_t)(x + (int16_t)i * step);
         if (i == active_idx) {
             if (connected) {
-                keylog_canvas_fill_rect(dx, y, 3, 3, true);
+                keylog_canvas_fill_rect(dx, y, dot_size, dot_size, true);
             } else {
-                keylog_canvas_draw_rect(dx, y, 3, 3, true);
-                keylog_canvas_draw_pixel((int16_t)(dx + 1), (int16_t)(y + 1), false);
-                keylog_canvas_draw_pixel((int16_t)(dx + 1), (int16_t)(y + 4), true);
+                keylog_canvas_draw_rect(dx, y, dot_size, dot_size, true);
+                keylog_canvas_draw_hline((int16_t)(dx + 1), (int16_t)(y + dot_size + 1),
+                                         (int16_t)(dot_size - 2), true);
             }
         } else {
-            keylog_canvas_draw_rect(dx, y, 3, 3, true);
-            keylog_canvas_draw_pixel((int16_t)(dx + 1), (int16_t)(y + 1), false);
+            keylog_canvas_draw_rect(dx, y, dot_size, dot_size, true);
         }
     }
 }
 
 #ifdef SCREEN_ENABLE_HEATMAP_36
-/* Minimal 11x5 1-bit battery badge (10x5 body + 1x3 right nub, 0..6px fill) */
-static void draw_battery_mini(int16_t x, int16_t y, uint8_t pct) {
+/* Larger 16x8 1-bit battery badge (14x8 body + 2x4 right nub, 0..10px fill) */
+static void draw_battery_badge(int16_t x, int16_t y, uint8_t pct) {
     if (pct > 100U) {
         pct = 100U;
     }
-    keylog_canvas_draw_rect(x, y, 10, 5, true);
-    keylog_canvas_draw_vline((int16_t)(x + 10), (int16_t)(y + 1), 3, true);
-    int16_t fill_w = (int16_t)(((uint16_t)pct * 6U + 50U) / 100U);
+    keylog_canvas_draw_rect(x, y, 14, 8, true);
+    keylog_canvas_fill_rect((int16_t)(x + 14), (int16_t)(y + 2), 2, 4, true);
+    int16_t fill_w = (int16_t)(((uint16_t)pct * 10U + 50U) / 100U);
     if (fill_w > 0) {
-        keylog_canvas_fill_rect((int16_t)(x + 2), (int16_t)(y + 1), fill_w, 3, true);
+        keylog_canvas_fill_rect((int16_t)(x + 2), (int16_t)(y + 2), fill_w, 4, true);
     }
 }
 #endif /* SCREEN_ENABLE_HEATMAP_36 */
@@ -223,12 +318,17 @@ static enum procedural_mode_id active_mode = PROC_MODE_COUNT;
 static bool proc_dark_mode = false;
 static bool proc_paused = false;
 
+/* Double-tap &toggle_theme tracking for session reset on odometer_wpm / heatmap_36 */
+static int64_t last_theme_tap_ms = 0;
+static enum procedural_mode_id last_theme_tap_mode = PROC_MODE_COUNT;
+
 /* Cached status snapshot (updated from screen.c on display work queue) */
 static uint8_t cached_layer = 0U;
 static uint8_t cached_bt_idx = 0U;
 static bool cached_bt_conn = false;
 static uint8_t cached_bat_l = 0U;
 static uint8_t cached_bat_r = 0U;
+static bool cached_chg_l = false;
 
 static uint32_t session_keys = 0U;
 #ifdef SCREEN_ENABLE_SEISMOGRAPH
@@ -249,11 +349,12 @@ static bool seismo_active = false;
 static uint16_t seismo_last_ms = 0U;
 #endif
 
-/* Mode 2: Mechanical Odometer + WPM Sparkline state (~340 B RAM) */
+/* Mode 2: Mechanical Odometer + WPM Sparkline state (~344 B RAM) */
 #ifdef SCREEN_ENABLE_ODOMETER_WPM
 #define ODO_DIGITS       6U
 #define WPM_RING_CAP     64U
 #define WPM_BUCKETS      60U
+static uint32_t odo_session_keys = 0U;
 static uint8_t odo_curr[ODO_DIGITS];
 static uint8_t odo_prev[ODO_DIGITS];
 static uint8_t odo_roll[ODO_DIGITS];
@@ -268,7 +369,7 @@ static uint8_t peak_wpm = 0U;
 static bool wpm_timer_active = false;
 #endif
 
-/* Mode 3: Falling Sand Pile state (bit-packed 48x56 => 672 B RAM total!) */
+/* Mode 3: Falling Sand Pile state (bit-packed 48x56 => 672 B RAM total) */
 #ifdef SCREEN_ENABLE_FALLING_SAND
 #define SAND_W        48U
 #define SAND_H        56U
@@ -389,17 +490,18 @@ static void seismo_tick_locked(void) {
 static void render_seismograph_locked(void) {
     keylog_canvas_draw_rect(0, 0, PROC_W, PROC_H, true);
 
-    /* Header: Title + 5-dot BT + Full Layer Name Badge */
-    draw_text_3x5("SEISMO", 4, 5, true, 1U);
-    draw_bt_dots(34, 6, cached_bt_idx, cached_bt_conn);
+    /* Header (y=1..16): 5x7 Title + 4x4 5-dot BT + 5x7 Full Layer Name Badge */
+    draw_text_5x7("SEISMO", 4, 5, true);
+    draw_bt_dots(45, 7, cached_bt_idx, cached_bt_conn, 4);
     const char *lname = get_layer_full_name(cached_layer);
-    int16_t bw = (int16_t)(strlen(lname) * 4U + 5U);
+    int16_t text_w = (int16_t)(strlen(lname) * 6U - 1U);
+    int16_t bw = (int16_t)(text_w + 6);
     int16_t bx = (int16_t)(PROC_W - 3 - bw);
-    keylog_canvas_fill_rect(bx, 3, bw, 9, true);
-    draw_text_3x5(lname, (int16_t)(bx + 3), 5, false, 1U);
-    keylog_canvas_draw_hline(1, 14, PROC_W - 2, true);
+    keylog_canvas_fill_rect(bx, 3, bw, 11, true);
+    draw_text_5x7(lname, (int16_t)(bx + 3), 5, false);
+    keylog_canvas_draw_hline(1, 16, PROC_W - 2, true);
 
-    /* Drum area: x=1..142, y=15..152, center y=84 */
+    /* Drum area: x=1..142, y=17..150, center y=84 */
     const int16_t y_mid = 84;
     for (int16_t x = 2; x < PROC_W - 2; x = (int16_t)(x + 4)) {
         keylog_canvas_draw_pixel(x, y_mid, true);
@@ -411,18 +513,18 @@ static void render_seismograph_locked(void) {
 
     for (int16_t x = 1; x < PROC_W - 1; x++) {
         if (((x + seismo_grid_ofs) % 24) == 0) {
-            keylog_canvas_draw_vline(x, 15, 3, true);
-            keylog_canvas_draw_vline(x, 150, 3, true);
+            keylog_canvas_draw_vline(x, 17, 3, true);
+            keylog_canvas_draw_vline(x, 148, 3, true);
         }
     }
 
     for (uint16_t i = 0U; i < SEISMO_W; i++) {
         if (seismo_layer_tick[i] != 0U) {
             int16_t x = (int16_t)(1 + i);
-            for (int16_t y = 20; y < 148; y = (int16_t)(y + 3)) {
+            for (int16_t y = 22; y < 146; y = (int16_t)(y + 3)) {
                 keylog_canvas_draw_pixel(x, y, true);
             }
-            keylog_canvas_fill_rect((int16_t)(x - 1), 16, 3, 3, true);
+            keylog_canvas_fill_rect((int16_t)(x - 1), 18, 3, 3, true);
         }
     }
 
@@ -442,8 +544,8 @@ static void render_seismograph_locked(void) {
     int16_t cur_y = (int16_t)(y_mid - seismo_trace[SEISMO_W - 1U]);
     keylog_canvas_fill_rect(PROC_W - 4, (int16_t)(cur_y - 1), 3, 3, true);
 
-    /* Footer bar */
-    keylog_canvas_draw_hline(1, 153, PROC_W - 2, true);
+    /* Footer bar (y=151..166) in 5x7 */
+    keylog_canvas_draw_hline(1, 151, PROC_W - 2, true);
     char int_buf[16];
     if (seismo_last_ms > 0U) {
         uint16_t shown = (seismo_last_ms > 999U) ? 999U : seismo_last_ms;
@@ -451,14 +553,15 @@ static void render_seismograph_locked(void) {
     } else {
         snprintf(int_buf, sizeof(int_buf), "INT:---MS");
     }
-    draw_text_3x5(int_buf, 4, 158, true, 1U);
+    draw_text_5x7(int_buf, 4, 156, true);
 
     const char *st = (cached_layer == 4U) ? "MOUSE" : (seismo_active ? "LIVE" : "IDLE");
-    draw_text_3x5(st, (int16_t)(PROC_W - 10 - (int16_t)strlen(st) * 4), 158, true, 1U);
+    int16_t st_w = (int16_t)(strlen(st) * 6U - 1U);
+    draw_text_5x7(st, (int16_t)(PROC_W - 12 - st_w), 156, true);
     if (seismo_active && cached_layer != 4U) {
-        keylog_canvas_fill_rect(PROC_W - 8, 158, 4, 5, true);
+        keylog_canvas_fill_rect(PROC_W - 9, 156, 5, 7, true);
     } else {
-        keylog_canvas_draw_rect(PROC_W - 8, 158, 4, 5, true);
+        keylog_canvas_draw_rect(PROC_W - 9, 156, 5, 7, true);
     }
 }
 #endif /* SCREEN_ENABLE_SEISMOGRAPH */
@@ -510,7 +613,8 @@ static void wpm_prune_and_compute_locked(int64_t now_ms) {
 }
 
 static void odo_on_key_locked(int64_t now_ms) {
-    uint32_t val = session_keys % 1000000U;
+    odo_session_keys++;
+    uint32_t val = odo_session_keys % 1000000U;
     for (int i = (int)ODO_DIGITS - 1; i >= 0; i--) {
         uint8_t d = (uint8_t)(val % 10U);
         val /= 10U;
@@ -531,24 +635,39 @@ static void odo_on_key_locked(int64_t now_ms) {
     wpm_timer_active = true;
 }
 
+static void odo_reset_session_locked(void) {
+    odo_session_keys = 0U;
+    memset(odo_curr, 0, sizeof(odo_curr));
+    memset(odo_prev, 0, sizeof(odo_prev));
+    memset(odo_roll, 0, sizeof(odo_roll));
+    odo_roll_active = false;
+    wpm_ring_head = 0U;
+    wpm_ring_count = 0U;
+    memset(wpm_buckets, 0, sizeof(wpm_buckets));
+    current_wpm = 0U;
+    peak_wpm = 0U;
+    wpm_timer_active = false;
+}
+
 static void render_odometer_wpm_locked(void) {
     keylog_canvas_draw_rect(0, 0, PROC_W, PROC_H, true);
 
-    /* Header: Title + 5-dot BT + Full Layer Name Badge */
-    draw_text_3x5("ODOM", 5, 5, true, 1U);
-    draw_bt_dots(26, 6, cached_bt_idx, cached_bt_conn);
+    /* Header (y=1..16): 5x7 Title + 4x4 5-dot BT + 5x7 Full Layer Name Badge */
+    draw_text_5x7("ODOM", 4, 5, true);
+    draw_bt_dots(33, 7, cached_bt_idx, cached_bt_conn, 4);
     const char *lname = get_layer_full_name(cached_layer);
-    int16_t bw = (int16_t)(strlen(lname) * 4U + 5U);
-    keylog_canvas_fill_rect((int16_t)(PROC_W - 3 - bw), 3, bw, 9, true);
-    draw_text_3x5(lname, (int16_t)(PROC_W - 3 - bw + 3), 5, false, 1U);
-    keylog_canvas_draw_hline(1, 14, PROC_W - 2, true);
+    int16_t text_w = (int16_t)(strlen(lname) * 6U - 1U);
+    int16_t bw = (int16_t)(text_w + 6);
+    keylog_canvas_fill_rect((int16_t)(PROC_W - 3 - bw), 3, bw, 11, true);
+    draw_text_5x7(lname, (int16_t)(PROC_W - 3 - bw + 3), 5, false);
+    keylog_canvas_draw_hline(1, 16, PROC_W - 2, true);
 
-    /* 6-Digit Mechanical Odometer Drums (y=20..53) */
+    /* 6-Digit Mechanical Odometer Drums (y=21..53) */
     const int16_t box_w = 20;
-    const int16_t box_h = 34;
+    const int16_t box_h = 33;
     const int16_t gap = 2;
     const int16_t start_x = 7;
-    const int16_t start_y = 20;
+    const int16_t start_y = 21;
 
     for (uint8_t i = 0U; i < ODO_DIGITS; i++) {
         int16_t bx = (int16_t)(start_x + i * (box_w + gap));
@@ -561,7 +680,7 @@ static void render_odometer_wpm_locked(void) {
         int16_t clip_y0 = (int16_t)(start_y + 3);
         int16_t clip_y1 = (int16_t)(start_y + box_h - 3);
         int16_t digit_x = (int16_t)(bx + 4);
-        int16_t rest_y = (int16_t)(start_y + 8);
+        int16_t rest_y = (int16_t)(start_y + 7);
 
         if (odo_roll[i] > 0U) {
             int16_t dy = (int16_t)(((4U - odo_roll[i]) * 26U) / 4U);
@@ -573,22 +692,23 @@ static void render_odometer_wpm_locked(void) {
         }
     }
 
-    /* Mid telemetry strip */
+    /* Clean mid telemetry strip (y=57..66): PEAK WPM only (plus PAUSED on Mouse layer) */
     char buf[16];
     snprintf(buf, sizeof(buf), "PEAK:%03u", peak_wpm);
-    draw_text_3x5(buf, 7, 60, true, 1U);
-    const char *st = (cached_layer == 4U) ? "PAUSED" : (wpm_timer_active ? "TRACK" : "IDLE");
-    draw_text_3x5(st, (int16_t)(PROC_W - 7 - (int16_t)strlen(st) * 4), 60, true, 1U);
-    keylog_canvas_draw_hline(1, 70, PROC_W - 2, true);
+    draw_text_5x7(buf, 7, 58, true);
+    if (cached_layer == 4U) {
+        draw_text_5x7("PAUSED", PROC_W - 7 - 35, 58, true);
+    }
+    keylog_canvas_draw_hline(1, 68, PROC_W - 2, true);
 
-    /* Large WPM Readout */
+    /* Large WPM Readout (y=72..92) */
     uint8_t d0 = (uint8_t)((current_wpm / 100U) % 10U);
     uint8_t d1 = (uint8_t)((current_wpm / 10U) % 10U);
     uint8_t d2 = (uint8_t)(current_wpm % 10U);
-    draw_digit_6x9_clipped(d0, 7, 76, 71, 102);
-    draw_digit_6x9_clipped(d1, 23, 76, 71, 102);
-    draw_digit_6x9_clipped(d2, 39, 76, 71, 102);
-    draw_text_3x5("WPM", 58, 86, true, 2U);
+    draw_digit_6x9_clipped(d0, 7, 73, 69, 96);
+    draw_digit_6x9_clipped(d1, 23, 73, 69, 96);
+    draw_digit_6x9_clipped(d2, 39, 73, 69, 96);
+    draw_text_5x7("WPM", 58, 84, true);
 
     /* Auto-scaled ceiling (multiples of 20, min 60) */
     uint16_t max_b = 60U;
@@ -600,27 +720,27 @@ static void render_odometer_wpm_locked(void) {
     max_b = ((max_b + 19U) / 20U) * 20U;
     uint16_t mid_b = max_b / 2U;
 
-    const int16_t chart_x = 19;
-    const int16_t chart_y = 104;
+    const int16_t chart_x = 23;
+    const int16_t chart_y = 99;
     const int16_t chart_w = 120;
-    const int16_t chart_h = 50;
+    const int16_t chart_h = 52;
 
-    /* Left Y-axis scale labels (0 / mid / max) */
+    /* Left Y-axis scale labels (0 / mid / max) in 5x7 */
     snprintf(buf, sizeof(buf), "%3u", max_b);
-    draw_text_3x5(buf, 3, (int16_t)(chart_y - 2), true, 1U);
+    draw_text_5x7(buf, 3, (int16_t)(chart_y - 3), true);
     snprintf(buf, sizeof(buf), "%3u", mid_b);
-    draw_text_3x5(buf, 3, (int16_t)(chart_y + (chart_h / 2) - 2), true, 1U);
-    draw_text_3x5("  0", 3, (int16_t)(chart_y + chart_h - 4), true, 1U);
+    draw_text_5x7(buf, 3, (int16_t)(chart_y + (chart_h / 2) - 3), true);
+    draw_text_5x7("  0", 3, (int16_t)(chart_y + chart_h - 6), true);
 
     /* Axes & ticks */
-    keylog_canvas_draw_hline((int16_t)(chart_x - 2), (int16_t)(chart_y + chart_h),
-                             (int16_t)(chart_w + 3), true);
-    keylog_canvas_draw_vline((int16_t)(chart_x - 2), chart_y, (int16_t)(chart_h + 1), true);
-    keylog_canvas_draw_pixel((int16_t)(chart_x - 3), chart_y, true);
-    keylog_canvas_draw_pixel((int16_t)(chart_x - 3), (int16_t)(chart_y + chart_h / 2), true);
-    keylog_canvas_draw_pixel((int16_t)(chart_x - 3), (int16_t)(chart_y + chart_h), true);
+    keylog_canvas_draw_hline((int16_t)(chart_x - 1), (int16_t)(chart_y + chart_h),
+                             (int16_t)(chart_w + 1), true);
+    keylog_canvas_draw_vline((int16_t)(chart_x - 1), chart_y, (int16_t)(chart_h + 1), true);
+    keylog_canvas_draw_pixel((int16_t)(chart_x - 2), chart_y, true);
+    keylog_canvas_draw_pixel((int16_t)(chart_x - 2), (int16_t)(chart_y + chart_h / 2), true);
+    keylog_canvas_draw_pixel((int16_t)(chart_x - 2), (int16_t)(chart_y + chart_h), true);
 
-    for (int16_t x = chart_x; x < chart_x + chart_w; x = (int16_t)(x + 4)) {
+    for (int16_t x = chart_x; x < chart_x + chart_w - 1; x = (int16_t)(x + 4)) {
         keylog_canvas_draw_pixel(x, chart_y, true);
         keylog_canvas_draw_pixel(x, (int16_t)(chart_y + chart_h / 2), true);
     }
@@ -637,7 +757,9 @@ static void render_odometer_wpm_locked(void) {
         if (bar_h > 0) {
             keylog_canvas_draw_vline(bx, top_y, bar_h, true);
             for (int16_t py = top_y; py < chart_y + chart_h; py = (int16_t)(py + 2)) {
-                keylog_canvas_draw_pixel((int16_t)(bx + 1), py, true);
+                if (bx + 1 < PROC_W - 1) {
+                    keylog_canvas_draw_pixel((int16_t)(bx + 1), py, true);
+                }
             }
         }
         if (i > 0U && (bar_h > 0 || wpm_buckets[i - 1U] > 0U)) {
@@ -648,9 +770,9 @@ static void render_odometer_wpm_locked(void) {
         prev_top_y = top_y;
     }
 
-    draw_text_3x5("-60S", 17, 159, true, 1U);
-    draw_text_3x5("-30S", 70, 159, true, 1U);
-    draw_text_3x5("NOW", 126, 159, true, 1U);
+    draw_text_5x7("-60S", 21, 157, true);
+    draw_text_5x7("-30S", 70, 157, true);
+    draw_text_5x7("NOW", 122, 157, true);
 }
 #endif /* SCREEN_ENABLE_ODOMETER_WPM */
 
@@ -689,7 +811,7 @@ static void sand_drop_col_locked(uint8_t col) {
         } else if (gx > (int16_t)(SAND_W - 2U)) {
             gx = (int16_t)(SAND_W - 2U);
         }
-        uint8_t gy = (i == 2U) ? 4U : 3U; /* Drop below top HUD strip (y=9px) */
+        uint8_t gy = (i == 2U) ? 7U : 6U; /* Drop below 2x top HUD ribbon (y=18px) */
         if (!sand_get(sand_grid, (uint8_t)gx, gy)) {
             sand_set(sand_grid, (uint8_t)gx, gy, true);
         }
@@ -785,25 +907,24 @@ static void sand_tick_locked(void) {
 }
 
 static void render_falling_sand_locked(void) {
-    /* Top-left: 5-dot BT indicator */
-    draw_bt_dots(4, 3, cached_bt_idx, cached_bt_conn);
+    /* Top ribbon (y=0..15): 2x larger BT dots, L/R battery text (+ USB charging), layer box */
+    draw_bt_dots(3, 5, cached_bt_idx, cached_bt_conn, 5);
 
-    /* Top-center: split L/R battery letters + numbers (no battery icons) */
     char bbuf[8];
-    snprintf(bbuf, sizeof(bbuf), "L%u", cached_bat_l);
-    draw_text_3x5(bbuf, 52, 2, true, 1U);
+    snprintf(bbuf, sizeof(bbuf), "L%u%s", cached_bat_l, cached_chg_l ? "+" : "");
+    draw_text_3x5_scaled(bbuf, 40, 3, true, 2U);
     snprintf(bbuf, sizeof(bbuf), "R%u", cached_bat_r);
-    draw_text_3x5(bbuf, 84, 2, true, 1U);
+    draw_text_3x5_scaled(bbuf, 84, 3, true, 2U);
 
-    /* Top-right: compact single-digit layer box (0-4, no spelled-out name) */
-    keylog_canvas_draw_rect(PROC_W - 11, 1, 7, 7, true);
+    /* 2x larger compact single-digit layer box (15x14 px, 6x10 digit inside) */
+    keylog_canvas_draw_rect(PROC_W - 18, 1, 15, 14, true);
     snprintf(bbuf, sizeof(bbuf), "%u", cached_layer);
-    draw_text_3x5(bbuf, PROC_W - 9, 2, true, 1U);
+    draw_text_3x5_scaled(bbuf, PROC_W - 13, 3, true, 2U);
 
-    /* Subtle column drop ticks below top strip */
+    /* Subtle column drop ticks below top ribbon (y=16..17) */
     for (uint8_t c = 0U; c < 10U; c++) {
         int16_t px = (int16_t)(col10_to_sand_x[c] * 3U + 1U);
-        keylog_canvas_draw_vline(px, 9, 2, true);
+        keylog_canvas_draw_vline(px, 16, 2, true);
     }
 
     /* 1px floor line */
@@ -823,7 +944,7 @@ static void render_falling_sand_locked(void) {
     if (sand_wind_frames > 0U) {
         int16_t phase = (int16_t)((18U - sand_wind_frames) * 19U);
         for (int16_t i = 0; i < 6; i++) {
-            int16_t wy = (int16_t)(18 + i * 24 + ((sand_wind_frames * 3U) % 7U));
+            int16_t wy = (int16_t)(24 + i * 24 + ((sand_wind_frames * 3U) % 7U));
             int16_t wx = (int16_t)(((phase + i * 37) % (PROC_W + 40)) - 30);
             int16_t wlen = (int16_t)(18 + (i % 3) * 10);
             keylog_canvas_draw_hline(wx, wy, wlen, true);
@@ -881,17 +1002,22 @@ static void draw_heatmap_keycap(int16_t x, int16_t y, int16_t w, int16_t h, uint
     }
 }
 
+static void heat_reset_session_locked(void) {
+    memset(heat_counts, 0, sizeof(heat_counts));
+    heat_max_count = 0U;
+}
+
 static void render_heatmap_36_locked(void) {
     keylog_canvas_draw_rect(0, 0, PROC_W, PROC_H, true);
 
     const int16_t kw = 24;
     const int16_t kh = 15;
     const int16_t gx = 3;
-    const int16_t gy = 3;
+    const int16_t gy = 2;
     const int16_t x0 = 6;
 
     /* Left Half (Top): 3x5 main keys (0..14) + 3 right-aligned thumbs (15..17) */
-    const int16_t left_y0 = 5;
+    const int16_t left_y0 = 4;
     for (int16_t r = 0; r < 3; r++) {
         for (int16_t c = 0; c < 5; c++) {
             uint8_t idx = (uint8_t)(r * 5 + c);
@@ -907,29 +1033,29 @@ static void render_heatmap_36_locked(void) {
                             (int16_t)(left_y0 + 3 * (kh + gy)), kw, kh, lv, heat_down[idx] != 0U);
     }
 
-    /* Left corner: Battery badge + % and 5-dot BT indicator */
+    /* Left corner: 16x8 Battery badge + 5x7 % (+ USB charging) and 4x4 5-dot BT */
     int16_t l_cy = (int16_t)(left_y0 + 3 * (kh + gy));
     char bbuf[12];
-    draw_battery_mini((int16_t)(x0 + 2), (int16_t)(l_cy + 1), cached_bat_l);
-    snprintf(bbuf, sizeof(bbuf), "%u%%", cached_bat_l);
-    draw_text_3x5(bbuf, (int16_t)(x0 + 15), (int16_t)(l_cy + 1), true, 1U);
-    draw_bt_dots((int16_t)(x0 + 2), (int16_t)(l_cy + 9), cached_bt_idx, cached_bt_conn);
+    draw_battery_badge(x0, l_cy, cached_bat_l);
+    snprintf(bbuf, sizeof(bbuf), "%u%%%s", cached_bat_l, cached_chg_l ? "+" : "");
+    draw_text_5x7(bbuf, (int16_t)(x0 + 18), (int16_t)(l_cy + 1), true);
+    draw_bt_dots(x0, (int16_t)(l_cy + 11), cached_bt_idx, cached_bt_conn, 4);
 
-    /* Center gap: Full active-layer badge */
-    keylog_canvas_draw_hline(6, 83, 42, true);
-    keylog_canvas_draw_hline(PROC_W - 48, 83, 42, true);
+    /* Center gap (y=72..95): Large 2x full-name active-layer badge */
+    keylog_canvas_draw_hline(6, 84, 34, true);
+    keylog_canvas_draw_hline(PROC_W - 40, 84, 34, true);
     const char *lname = get_layer_full_name(cached_layer);
-    int16_t text_w = (int16_t)(strlen(lname) * 4U - 1U);
-    int16_t bw = (int16_t)(strlen(lname) * 4U + 8U);
-    if (bw < 36) {
-        bw = 36;
+    int16_t text_w = (int16_t)(strlen(lname) * 8U - 2U);
+    int16_t bw = (int16_t)(text_w + 12);
+    if (bw < 52) {
+        bw = 52;
     }
     int16_t bx = (int16_t)((PROC_W - bw) / 2);
-    keylog_canvas_fill_rect(bx, 78, bw, 11, true);
-    draw_text_3x5(lname, (int16_t)(bx + (bw - text_w) / 2), 81, false, 1U);
+    keylog_canvas_fill_rect(bx, 76, bw, 16, true);
+    draw_text_3x5_scaled(lname, (int16_t)(bx + (bw - text_w) / 2), 79, false, 2U);
 
     /* Right Half (Bottom): 3x5 main keys (18..32) + 3 left-aligned thumbs (33..35) */
-    const int16_t right_y0 = 93;
+    const int16_t right_y0 = 98;
     for (int16_t r = 0; r < 3; r++) {
         for (int16_t c = 0; c < 5; c++) {
             uint8_t idx = (uint8_t)(18 + r * 5 + c);
@@ -945,15 +1071,15 @@ static void render_heatmap_36_locked(void) {
                             kh, lv, heat_down[idx] != 0U);
     }
 
-    /* Right corner: Battery badge + % and MAX count */
-    int16_t r_cx = (int16_t)(x0 + 3 * (kw + gx) + 2);
+    /* Right corner: 16x8 Battery badge + 5x7 % and 5x7 MAX count */
+    int16_t r_cx = (int16_t)(x0 + 3 * (kw + gx) + 1);
     int16_t r_cy = (int16_t)(right_y0 + 3 * (kh + gy));
-    draw_battery_mini(r_cx, (int16_t)(r_cy + 1), cached_bat_r);
+    draw_battery_badge(r_cx, r_cy, cached_bat_r);
     snprintf(bbuf, sizeof(bbuf), "%u%%", cached_bat_r);
-    draw_text_3x5(bbuf, (int16_t)(r_cx + 13), (int16_t)(r_cy + 1), true, 1U);
+    draw_text_5x7(bbuf, (int16_t)(r_cx + 19), (int16_t)(r_cy + 1), true);
     uint16_t shown_max = (heat_max_count > 999U) ? 999U : heat_max_count;
     snprintf(bbuf, sizeof(bbuf), "MAX:%u", shown_max);
-    draw_text_3x5(bbuf, r_cx, (int16_t)(r_cy + 9), true, 1U);
+    draw_text_5x7(bbuf, r_cx, (int16_t)(r_cy + 10), true);
 }
 #endif /* SCREEN_ENABLE_HEATMAP_36 */
 
@@ -1257,6 +1383,7 @@ static void sync_status_snapshot_locked(const struct status_state *state) {
     cached_bt_conn = state->active_profile_connected;
     cached_bat_l = state->battery;
     cached_bat_r = state->battery_p;
+    cached_chg_l = state->charging;
 }
 
 void procedural_enter(lv_obj_t *canvas, enum procedural_mode_id mode,
@@ -1266,6 +1393,8 @@ void procedural_enter(lv_obj_t *canvas, enum procedural_mode_id mode,
     active_mode = mode;
     proc_dark_mode = dark_mode;
     proc_paused = paused;
+    last_theme_tap_ms = 0;
+    last_theme_tap_mode = PROC_MODE_COUNT;
     sync_status_snapshot_locked(state);
     proc_render_active_locked();
     proc_sync_timers_locked();
@@ -1276,12 +1405,16 @@ void procedural_leave(void) {
     k_mutex_lock(&proc_mutex, K_FOREVER);
     active_canvas = NULL;
     active_mode = PROC_MODE_COUNT;
+    last_theme_tap_ms = 0;
+    last_theme_tap_mode = PROC_MODE_COUNT;
     proc_cancel_all_timers();
     k_mutex_unlock(&proc_mutex);
 }
 
-bool procedural_handle_toggle_theme(bool dark_mode) {
-    bool toggled = true;
+enum procedural_theme_result procedural_handle_toggle_theme(bool dark_mode) {
+    enum procedural_theme_result res = PROC_THEME_REPURPOSED;
+    int64_t now_ms = k_uptime_get();
+
     k_mutex_lock(&proc_mutex, K_FOREVER);
     if (active_canvas != NULL && active_mode < PROC_MODE_COUNT) {
 #ifdef SCREEN_ENABLE_FALLING_SAND
@@ -1290,16 +1423,44 @@ bool procedural_handle_toggle_theme(bool dark_mode) {
             sand_trigger_wind_locked();
             proc_render_active_locked();
             proc_sync_timers_locked();
-            toggled = false;
+            res = PROC_THEME_REPURPOSED;
         } else
 #endif
         {
+            bool is_double_tap =
+                (last_theme_tap_ms > 0 && last_theme_tap_mode == active_mode &&
+                 (now_ms - last_theme_tap_ms) <= DOUBLE_TAP_RESET_MS);
             proc_dark_mode = dark_mode;
-            proc_render_active_locked();
+
+#ifdef SCREEN_ENABLE_ODOMETER_WPM
+            if (is_double_tap && active_mode == PROC_MODE_ODOMETER_WPM) {
+                odo_reset_session_locked();
+                last_theme_tap_ms = 0;
+                last_theme_tap_mode = PROC_MODE_COUNT;
+                proc_render_active_locked();
+                proc_sync_timers_locked();
+                res = PROC_THEME_RESET;
+            } else
+#endif
+#ifdef SCREEN_ENABLE_HEATMAP_36
+            if (is_double_tap && active_mode == PROC_MODE_HEATMAP_36) {
+                heat_reset_session_locked();
+                last_theme_tap_ms = 0;
+                last_theme_tap_mode = PROC_MODE_COUNT;
+                proc_render_active_locked();
+                res = PROC_THEME_RESET;
+            } else
+#endif
+            {
+                last_theme_tap_ms = now_ms;
+                last_theme_tap_mode = active_mode;
+                proc_render_active_locked();
+                res = PROC_THEME_TOGGLED;
+            }
         }
     }
     k_mutex_unlock(&proc_mutex);
-    return toggled;
+    return res;
 }
 
 void procedural_set_paused(bool paused) {
