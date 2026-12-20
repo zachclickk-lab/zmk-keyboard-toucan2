@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "keylog.h"
+#include "util.h"
 
 /* Shared 1-bit canvas drawing primitives (all driven by a single dark_mode polarity flag). */
 void keylog_canvas_clear(lv_obj_t *canvas, bool dark_mode);
@@ -32,3 +33,7 @@ void keylog_canvas_brawl_set_active(bool active);
 bool keylog_canvas_brawl_on_keypress(void);
 void keylog_canvas_brawl_reset_idle(void);
 bool keylog_canvas_brawl_is_idle(void);
+
+/* Render custom PORTRAIT status screen (split battery + 5-node BT halo arc). */
+void keylog_canvas_render_portrait(lv_obj_t *canvas, const struct status_state *state,
+                                   bool dark_mode);

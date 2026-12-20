@@ -771,7 +771,7 @@ void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent) {
 }
 
 void keylog_widget_refresh(struct keylog_widget *kw) {
-    if (kw == NULL || kw->container == NULL || !kw->visible) {
+    if (kw == NULL || kw->container == NULL || !kw->visible || kw->style >= KEYLOG_STYLE_COUNT) {
         return;
     }
 
@@ -901,6 +901,7 @@ void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, b
     active_brawl_widget = is_brawl ? kw : NULL;
 
     kw->style = style;
+    kw->style = KEYLOG_STYLE_COUNT;
     kw->dark_mode = dark_mode;
     kw->visible = true;
     keylog_canvas_baby_set_active(style == KEYLOG_STYLE_CANVAS_DANCING_BABY);
@@ -965,5 +966,67 @@ void keylog_widget_set_paused(struct keylog_widget *kw, bool paused) {
             keylog_canvas_brawl_reset_idle();
             keylog_widget_refresh(kw);
         }
+    }
+}
+
+static void apply_portrait_visuals(struct keylog_widget *kw, bool dark_mode) {
+    lv_color_t bg = dark_mode ? lv_color_black() : lv_color_white();
+    lv_color_t fg = dark_mode ? lv_color_white() : lv_color_black();
+
+    lv_obj_set_style_bg_color(kw->container, bg, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(kw->container, 0, LV_PART_MAIN);
+    lv_obj_add_flag(kw->wall_lbl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(kw->cursor_lbl, LV_OBJ_FLAG_HIDDEN);
+    if (kw->canvas != NULL) {
+        lv_obj_clear_flag(kw->canvas, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_set_style_bg_color(kw->toast_lbl, fg, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(kw->toast_lbl, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_text_color(kw->toast_lbl, bg, LV_PART_MAIN);
+    lv_obj_set_style_border_color(kw->toast_lbl, bg, LV_PART_MAIN);
+    lv_obj_set_style_border_width(kw->toast_lbl, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(kw->toast_lbl, LV_OPA_COVER, LV_PART_MAIN);
+}
+
+void keylog_widget_enter_portrait(struct keylog_widget *kw, const struct status_state *state,
+                                  bool dark_mode) {
+    if (kw == NULL || kw->container == NULL || state == NULL) {
+        return;
+    }
+
+    k_work_cancel_delayable(&brawl_idle_work);
+    active_brawl_widget = NULL;
+    stop_baby_timer(kw);
+    keylog_canvas_baby_set_active(false);
+    keylog_canvas_brawl_set_active(false);
+
+    kw->style = KEYLOG_STYLE_COUNT;
+    kw->dark_mode = dark_mode;
+    kw->visible = true;
+    apply_portrait_visuals(kw, dark_mode);
+    lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
+    keylog_canvas_render_portrait(kw->canvas, state, kw->dark_mode);
+    show_toast(kw, "PORTRAIT");
+}
+
+void keylog_widget_refresh_portrait(struct keylog_widget *kw, const struct status_state *state) {
+    if (kw == NULL || kw->canvas == NULL || !kw->visible || state == NULL) {
+        return;
+    }
+    keylog_canvas_render_portrait(kw->canvas, state, kw->dark_mode);
+}
+
+void keylog_widget_set_portrait_theme(struct keylog_widget *kw, const struct status_state *state,
+                                      bool dark_mode, bool show_theme_toast) {
+    if (kw == NULL || kw->container == NULL || !kw->visible || state == NULL) {
+        return;
+    }
+    kw->dark_mode = dark_mode;
+    apply_portrait_visuals(kw, dark_mode);
+    keylog_canvas_render_portrait(kw->canvas, state, kw->dark_mode);
+    if (show_theme_toast) {
+        show_toast(kw, dark_mode ? "DARK" : "LIGHT");
     }
 }

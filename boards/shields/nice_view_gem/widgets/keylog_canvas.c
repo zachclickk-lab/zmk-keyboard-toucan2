@@ -18,6 +18,7 @@
 #include "../assets/brawl_frames.h"
 #include "../assets/dancing_baby_frames.h"
 #include "../assets/keylog_fonts.h"
+#include "../assets/portrait_status.h"
 #include "keylog_canvas.h"
 #include "util.h"
 
@@ -1450,6 +1451,143 @@ static void render_brawl(lv_obj_t *canvas, bool dark_mode) {
         frame_idx = FRAME_IDLE;
     }
     memcpy(&keylog_canvas_buf[CANVAS_PALETTE_BYTES], brawl_frames[frame_idx], BRAWL_FRAME_BYTES);
+}
+
+/* ---------------------------------------------------------------------------
+ * Custom Portrait Status Screen ("PORTRAIT"):
+ *   - Full-screen 144x168 1-bit Atkinson dithered portrait
+ *   - Split battery readouts (numbers only) centered on chest landmarks
+ *   - 5-node Bluetooth halo arc over the wig (unselected / advertising / connected)
+ * --------------------------------------------------------------------------- */
+
+static void draw_circle_outline(int16_t cx, int16_t cy, int16_t r, bool on) {
+    int16_t x = r;
+    int16_t y = 0;
+    int16_t err = (int16_t)(1 - r);
+    while (x >= y) {
+        keylog_canvas_draw_pixel((int16_t)(cx + x), (int16_t)(cy + y), on);
+        keylog_canvas_draw_pixel((int16_t)(cx + y), (int16_t)(cy + x), on);
+        keylog_canvas_draw_pixel((int16_t)(cx - y), (int16_t)(cy + x), on);
+        keylog_canvas_draw_pixel((int16_t)(cx - x), (int16_t)(cy + y), on);
+        keylog_canvas_draw_pixel((int16_t)(cx - x), (int16_t)(cy - y), on);
+        keylog_canvas_draw_pixel((int16_t)(cx - y), (int16_t)(cy - x), on);
+        keylog_canvas_draw_pixel((int16_t)(cx + y), (int16_t)(cy - x), on);
+        keylog_canvas_draw_pixel((int16_t)(cx + x), (int16_t)(cy - y), on);
+        y++;
+        if (err < 0) {
+            err = (int16_t)(err + 2 * y + 1);
+        } else {
+            x--;
+            err = (int16_t)(err + 2 * (y - x) + 1);
+        }
+    }
+}
+
+static void draw_circle_filled(int16_t cx, int16_t cy, int16_t r, bool on) {
+    int16_t r2 = (int16_t)(r * r);
+    for (int16_t dy = (int16_t)(-r); dy <= r; dy++) {
+        for (int16_t dx = (int16_t)(-r); dx <= r; dx++) {
+            if ((int16_t)(dx * dx + dy * dy) <= r2) {
+                keylog_canvas_draw_pixel((int16_t)(cx + dx), (int16_t)(cy + dy), on);
+            }
+        }
+    }
+}
+
+static void draw_portrait_bt_node(int16_t cx, int16_t cy, bool is_active, bool is_connected) {
+    /* Clear 1px halo margin behind the ring so it stays crisp against headroom. */
+    draw_circle_filled(cx, cy, (int16_t)(BT_CIRCLE_R + 1), false);
+
+    if (is_active && is_connected) {
+        /* Active + connected: lit halo node (solid inner circle + 1px gap + 1px outer ring). */
+        draw_circle_outline(cx, cy, BT_CIRCLE_R, true);
+        draw_circle_filled(cx, cy, (int16_t)(BT_CIRCLE_R - 2), true);
+    } else if (is_active) {
+        /* Active + disconnected/advertising: 2px bold hollow ring + centered 2x2 dot. */
+        draw_circle_outline(cx, cy, BT_CIRCLE_R, true);
+        draw_circle_outline(cx, cy, (int16_t)(BT_CIRCLE_R - 1), true);
+        keylog_canvas_fill_rect((int16_t)(cx - 1), (int16_t)(cy - 1), 2, 2, true);
+    } else {
+        /* Unselected profile: crisp 1px hollow outline circle. */
+        draw_circle_outline(cx, cy, BT_CIRCLE_R, true);
+    }
+}
+
+static void draw_portrait_battery_text(int16_t cx, int16_t cy, const char *text) {
+    size_t len = strlen(text);
+    if (len == 0U) {
+        return;
+    }
+
+    int16_t char_w = 8;
+    int16_t text_w = (int16_t)(len * (size_t)char_w);
+    int16_t text_h = 8;
+    int16_t x0 = (int16_t)(cx - text_w / 2);
+    int16_t y0 = (int16_t)(cy - text_h / 2);
+
+    /* Tight 2px solid background halo behind digits (4 extreme corners clipped by 1px). */
+    int16_t rx0 = (int16_t)(x0 - 2);
+    int16_t ry0 = (int16_t)(y0 - 2);
+    int16_t rx1 = (int16_t)(x0 + text_w + 1);
+    int16_t ry1 = (int16_t)(y0 + text_h + 1);
+    for (int16_t py = ry0; py <= ry1; py++) {
+        for (int16_t px = rx0; px <= rx1; px++) {
+            if ((px == rx0 || px == rx1) && (py == ry0 || py == ry1)) {
+                continue;
+            }
+            keylog_canvas_draw_pixel(px, py, false);
+        }
+    }
+
+    for (size_t i = 0U; i < len; i++) {
+        keylog_canvas_draw_glyph(&lv_font_unscii_8, (int16_t)(x0 + (int16_t)i * char_w), y0,
+                                 (uint32_t)(uint8_t)text[i], 1U, false);
+    }
+}
+
+void keylog_canvas_render_portrait(lv_obj_t *canvas, const struct status_state *state,
+                                   bool dark_mode) {
+    if (canvas == NULL || state == NULL) {
+        return;
+    }
+
+    lv_color_t bg = dark_mode ? lv_color_black() : lv_color_white();
+    lv_color_t fg = dark_mode ? lv_color_white() : lv_color_black();
+    lv_canvas_set_palette(canvas, 0, bg);
+    lv_canvas_set_palette(canvas, 1, fg);
+
+    /* 1. Base 144x168 1-bit portrait layer. */
+    memcpy(&keylog_canvas_buf[CANVAS_PALETTE_BYTES], portrait_status_bitmap, PORTRAIT_BYTES);
+
+    /* 2. Bluetooth connection halo (5 circles over the wig). */
+    for (uint8_t i = 0U; i < BT_ARC_COUNT; i++) {
+#if !IS_ENABLED(CONFIG_ZMK_SPLIT) || IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+        bool is_active = ((int)i == state->active_profile_index);
+        bool is_connected = is_active && state->active_profile_connected;
+#else
+        bool is_active = false;
+        bool is_connected = false;
+#endif
+        draw_portrait_bt_node(portrait_bt_nodes[i].x, portrait_bt_nodes[i].y, is_active,
+                              is_connected);
+    }
+
+    /* 3. Split battery readouts (numbers only, centered on each nipple). */
+    char left_buf[8];
+    uint8_t left_lvl = (state->battery > 100U) ? 100U : state->battery;
+    snprintf(left_buf, sizeof(left_buf), "%u", (unsigned int)left_lvl);
+    draw_portrait_battery_text(LEFT_BATT_X, LEFT_BATT_Y, left_buf);
+
+    char right_buf[8];
+    if (state->battery_p == 0U) {
+        snprintf(right_buf, sizeof(right_buf), "--");
+    } else {
+        uint8_t right_lvl = (state->battery_p > 100U) ? 100U : state->battery_p;
+        snprintf(right_buf, sizeof(right_buf), "%u", (unsigned int)right_lvl);
+    }
+    draw_portrait_battery_text(RIGHT_BATT_X, RIGHT_BATT_Y, right_buf);
+
+    lv_obj_invalidate(canvas);
 }
 
 /* ---------------------------------------------------------------------------

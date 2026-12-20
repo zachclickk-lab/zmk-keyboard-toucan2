@@ -32,6 +32,8 @@ enum nice_view_gem_profile_id {
     SCREEN_PROFILE_BRAWL,
     /* --- End 1-Bit Canvas Showcase --- */
 
+    SCREEN_PROFILE_PORTRAIT, /* Custom Portrait Status Screen (Split Battery + BT Halo Arc) */
+
     SCREEN_PROFILE_COUNT
 };
 

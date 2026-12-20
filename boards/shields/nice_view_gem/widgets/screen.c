@@ -154,6 +154,15 @@ static void keylog_profile_on_leave(struct zmk_widget_screen *widget) {
     keylog_widget_leave(&widget->keylog);
 }
 
+static void portrait_profile_on_enter(struct zmk_widget_screen *widget, uint8_t param) {
+    ARG_UNUSED(param);
+    keylog_widget_enter_portrait(&widget->keylog, &widget->state, theme_dark);
+}
+
+static void portrait_profile_on_leave(struct zmk_widget_screen *widget) {
+    keylog_widget_leave(&widget->keylog);
+}
+
 #define KEYLOG_PROFILE_ENTRY(_name, _style)                                                        \
     {                                                                                              \
         .name = (_name),                                                                           \
@@ -206,6 +215,16 @@ static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
         KEYLOG_PROFILE_ENTRY("cv_baby", KEYLOG_STYLE_CANVAS_DANCING_BABY),
     [SCREEN_PROFILE_BRAWL] = KEYLOG_PROFILE_ENTRY("brawl", KEYLOG_STYLE_CANVAS_BRAWL),
     /* --- End 1-Bit Canvas Showcase --- */
+
+    [SCREEN_PROFILE_PORTRAIT] = {
+        .name = "portrait",
+        .uses_canvas = false,
+        .is_keylog = false,
+        .keylog_style = 0,
+        .draw_canvas = NULL,
+        .on_enter = portrait_profile_on_enter,
+        .on_leave = portrait_profile_on_leave,
+    },
 };
 
 static void sync_cycle_timer_state(void) {
@@ -350,7 +369,15 @@ static void toggle_theme_work_cb(struct k_work *work) {
 
     theme_dark = !theme_dark;
 
-    /* Only apply theme_dark to typing/keylog profiles; leave Status and Animation untouched. */
+    /* Apply theme_dark to typing/keylog profiles and PORTRAIT; leave Status/Animation untouched. */
+    if (active_profile == SCREEN_PROFILE_PORTRAIT) {
+        struct zmk_widget_screen *widget;
+        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            keylog_widget_set_portrait_theme(&widget->keylog, &widget->state, theme_dark, true);
+        }
+        return;
+    }
+
     if (!screen_profiles[active_profile].is_keylog) {
         return;
     }
@@ -400,6 +427,10 @@ static void set_battery_status(struct zmk_widget_screen *widget,
     widget->state.charging = state.usb_present;
 #endif
     widget->state.battery = state.level;
+    if (active_profile == SCREEN_PROFILE_PORTRAIT && !is_sleep_screen_active()) {
+        keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
+        return;
+    }
     draw_canvas_for_widget(widget);
 }
 
@@ -440,6 +471,10 @@ static void set_battery_peripheral_status(struct zmk_widget_screen *widget,
     zmk_split_central_get_peripheral_battery_level(0, &level);
 
     widget->state.battery_p = level;
+    if (active_profile == SCREEN_PROFILE_PORTRAIT && !is_sleep_screen_active()) {
+        keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
+        return;
+    }
     draw_canvas_for_widget(widget);
 }
 
@@ -531,6 +566,10 @@ static void set_output_status(struct zmk_widget_screen *widget,
     widget->state.active_profile_connected = state->active_profile_connected;
     widget->state.active_profile_bonded = state->active_profile_bonded;
 
+    if (active_profile == SCREEN_PROFILE_PORTRAIT && !is_sleep_screen_active()) {
+        keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
+        return;
+    }
     draw_canvas_for_widget(widget);
 }
 

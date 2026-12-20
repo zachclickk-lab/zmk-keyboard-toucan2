@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct status_state;
+
 /*
  * Keystroke token types recorded in the shared 512-event ring buffer.
  */
@@ -85,6 +87,13 @@ void keylog_widget_set_paused(struct keylog_widget *kw, bool paused);
 
 /* Re-render the active keylog wall from the shared 512-event ring buffer. */
 void keylog_widget_refresh(struct keylog_widget *kw);
+
+/* Portrait status profile helpers (reuses shared 1-bit canvas & 1s toast, zero timers). */
+void keylog_widget_enter_portrait(struct keylog_widget *kw, const struct status_state *state,
+                                  bool dark_mode);
+void keylog_widget_refresh_portrait(struct keylog_widget *kw, const struct status_state *state);
+void keylog_widget_set_portrait_theme(struct keylog_widget *kw, const struct status_state *state,
+                                      bool dark_mode, bool show_toast);
 
 /* Wipe the keystroke ring buffer (called on IDLE / SLEEP for privacy). */
 void keylog_history_clear(void);
