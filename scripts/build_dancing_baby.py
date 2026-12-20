@@ -2,12 +2,12 @@
 """
 Build 1-bit Atkinson-dithered Dancing Baby sprite frames (PackBits RLE-compressed)
 for Toucan 2's 144x168 Sharp MIP central display (LVGL v8) and generate
-dancing_baby_preview.png.
+library/previews/dancing_baby_preview.png.
 
 Outputs:
   - boards/shields/nice_view_gem/assets/dancing_baby_frames.h
   - boards/shields/nice_view_gem/assets/dancing_baby_frames.c
-  - dancing_baby_preview.png
+  - library/previews/dancing_baby_preview.png
 """
 
 from __future__ import annotations
@@ -21,11 +21,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageEnhance
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-VIDEO_PATH = REPO_ROOT / "dancing_baby.mp4"
+VIDEO_PATH = REPO_ROOT / "library" / "gifs" / "dancing_baby.mp4"
 ASSETS_DIR = REPO_ROOT / "boards" / "shields" / "nice_view_gem" / "assets"
 OUT_H = ASSETS_DIR / "dancing_baby_frames.h"
 OUT_C = ASSETS_DIR / "dancing_baby_frames.c"
-PREVIEW_PATH = REPO_ROOT / "dancing_baby_preview.png"
+PREVIEW_PATH = REPO_ROOT / "library" / "previews" / "dancing_baby_preview.png"
 
 # Full iconic master dance loop (arm waves, overhead claps, bow, kicks, 360 turn, hip twists)
 # Verified exact start->end loop seam (MSE = 1.5 between 16.20s and 32.40s)
@@ -479,6 +479,7 @@ def build_preview_png(
     draw.rectangle([x2 - 1, ym - 1, x2 + SCREEN_W * 2, ym + SCREEN_H * 2], outline=(160, 170, 185))
     draw.text((x2, ym + SCREEN_H * 2 + 4), f"Frame F{key_indices[5]:03d} (mid-dance action)", fill=(220, 220, 220))
 
+    PREVIEW_PATH.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(PREVIEW_PATH)
 
 

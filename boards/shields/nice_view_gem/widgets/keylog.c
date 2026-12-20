@@ -19,24 +19,40 @@
 #include <zmk/hid.h>
 #include <zmk/keys.h>
 
-#include "../assets/dancing_baby_frames.h"
 #include "../assets/keylog_fonts.h"
 #include "keylog.h"
+#ifdef SCREEN_ENABLE_DANCING_BABY
+#include "../assets/dancing_baby_frames.h"
+#endif
+#ifdef SCREEN_HAS_SHARED_CANVAS
 #include "keylog_canvas.h"
+#endif
 #include "util.h"
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
+
+#define KEYLOG_TOAST_MS 1000U
+
+#ifdef SCREEN_HAS_KEYLOG
+
 #define KEYLOG_RING_CAPACITY 512U
+#define KEYLOG_DELTA_MAX_MS  9999U
+#define MOD_MASK_SHIFT       (MOD_LSFT | MOD_RSFT)
+
+#ifdef SCREEN_HAS_KEYLOG_LABEL
 #define KEYLOG_MAX_CELLS     (24U * 21U) /* 504 cells (6x8 mode) */
 #define KEYLOG_WALL_BUF_SIZE 1600U       /* UTF-8 worst-case + newlines + NUL */
 #define KEYLOG_CURSOR_BUF_SZ 16U
-#define KEYLOG_TOAST_MS            1000U
-#define KEYLOG_DELTA_MAX_MS        9999U
-#define BABY_MIN_FRAME_INTERVAL_MS 140U /* ~7 FPS cap to prevent Sharp MIP SPI bus saturation */
-#define BRAWL_IDLE_TIMEOUT_MS      400U /* One-shot return-to-idle delay after typing pauses */
+#endif
 
-#define MOD_MASK_SHIFT (MOD_LSFT | MOD_RSFT)
+#ifdef SCREEN_ENABLE_DANCING_BABY
+#define BABY_MIN_FRAME_INTERVAL_MS 140U /* ~7 FPS cap to prevent Sharp MIP SPI bus saturation */
+#endif
+#ifdef SCREEN_ENABLE_BRAWL
+#define BRAWL_IDLE_TIMEOUT_MS 400U /* One-shot return-to-idle delay after typing pauses */
+#endif
 
 struct keylog_style_spec {
     const lv_font_t *font;
@@ -53,94 +69,81 @@ struct keylog_style_spec {
     bool is_canvas;
 };
 
+#ifdef SCREEN_HAS_KEYLOG_LABEL
+#define KEYLOG_LABEL_SPEC_6X8(_toast)                                                              \
+    {                                                                                              \
+        .font = &keylog_font_6x8,                                                                  \
+        .toast_text = (_toast),                                                                    \
+        .cols = 24,                                                                                \
+        .rows = 21,                                                                                \
+        .char_w = 6,                                                                               \
+        .line_pitch = 8,                                                                           \
+        .line_space = 0,                                                                           \
+        .grid_x = 0,                                                                               \
+        .grid_y = 0,                                                                               \
+        .bordered = false,                                                                         \
+        .symbolic = false,                                                                         \
+    }
+
+#define KEYLOG_LABEL_SPEC_8X8(_toast)                                                              \
+    {                                                                                              \
+        .font = &lv_font_unscii_8,                                                                 \
+        .toast_text = (_toast),                                                                    \
+        .cols = 18,                                                                                \
+        .rows = 18,                                                                                \
+        .char_w = 8,                                                                               \
+        /* lv_font_unscii_8.line_height is 9 (8px glyph + 1px vertical spacing): 18*9=162px */     \
+        .line_pitch = 9,                                                                           \
+        .line_space = 0,                                                                           \
+        .grid_x = 0,                                                                               \
+        .grid_y = 3,                                                                               \
+        .bordered = false,                                                                         \
+        .symbolic = false,                                                                         \
+    }
+
+#define KEYLOG_LABEL_SPEC_6X8_SYM(_toast)                                                          \
+    {                                                                                              \
+        .font = &keylog_font_6x8,                                                                  \
+        .toast_text = (_toast),                                                                    \
+        .cols = 23,                                                                                \
+        .rows = 20,                                                                                \
+        .char_w = 6,                                                                               \
+        .line_pitch = 8,                                                                           \
+        .line_space = 0,                                                                           \
+        /* 23*6=138px inside 142px content area (2px inset), 20*8=160px inside 166px (3px inset) */\
+        .grid_x = 2,                                                                               \
+        .grid_y = 3,                                                                               \
+        .bordered = true,                                                                          \
+        .symbolic = true,                                                                          \
+    }
+
+#define KEYLOG_LABEL_SPEC_6X12_SYM(_toast)                                                         \
+    {                                                                                              \
+        .font = &keylog_font_6x12,                                                                 \
+        .toast_text = (_toast),                                                                    \
+        .cols = 23,                                                                                \
+        .rows = 13,                                                                                \
+        .char_w = 6,                                                                               \
+        .line_pitch = 12,                                                                          \
+        .line_space = 0,                                                                           \
+        /* 23*6=138px inside 142px content area (2px inset), 13*12=156px inside 166px (5px inset) */\
+        .grid_x = 2,                                                                               \
+        .grid_y = 5,                                                                               \
+        .bordered = true,                                                                          \
+        .symbolic = true,                                                                          \
+    }
+#endif /* SCREEN_HAS_KEYLOG_LABEL */
+
+#ifdef SCREEN_HAS_KEYLOG_CANVAS
+#define KEYLOG_CANVAS_SPEC(_toast)                                                                 \
+    {                                                                                              \
+        .toast_text = (_toast),                                                                    \
+        .is_canvas = true,                                                                         \
+    }
+#endif /* SCREEN_HAS_KEYLOG_CANVAS */
+
 static const struct keylog_style_spec style_specs[KEYLOG_STYLE_COUNT] = {
-    [KEYLOG_STYLE_6X8] = {
-        .font = &keylog_font_6x8,
-        .toast_text = "6x8",
-        .cols = 24,
-        .rows = 21,
-        .char_w = 6,
-        .line_pitch = 8,
-        .line_space = 0,
-        .grid_x = 0,
-        .grid_y = 0,
-        .bordered = false,
-        .symbolic = false,
-    },
-    [KEYLOG_STYLE_8X8] = {
-        .font = &lv_font_unscii_8,
-        .toast_text = "8x8",
-        .cols = 18,
-        .rows = 18,
-        .char_w = 8,
-        /* lv_font_unscii_8.line_height is 9 (8px glyph + 1px vertical spacing): 18*9=162px */
-        .line_pitch = 9,
-        .line_space = 0,
-        .grid_x = 0,
-        .grid_y = 3,
-        .bordered = false,
-        .symbolic = false,
-    },
-    [KEYLOG_STYLE_6X8_SYM] = {
-        .font = &keylog_font_6x8,
-        .toast_text = "6x8 SYM",
-        .cols = 23,
-        .rows = 20,
-        .char_w = 6,
-        .line_pitch = 8,
-        .line_space = 0,
-        /* 23*6=138px inside 142px content area (2px inset), 20*8=160px inside 166px (3px inset) */
-        .grid_x = 2,
-        .grid_y = 3,
-        .bordered = true,
-        .symbolic = true,
-    },
-    [KEYLOG_STYLE_6X12_SYM] = {
-        .font = &keylog_font_6x12,
-        .toast_text = "6x12 SYM",
-        .cols = 23,
-        .rows = 13,
-        .char_w = 6,
-        .line_pitch = 12,
-        .line_space = 0,
-        /* 23*6=138px inside 142px content area (2px inset), 13*12=156px inside 166px (5px inset) */
-        .grid_x = 2,
-        .grid_y = 5,
-        .bordered = true,
-        .symbolic = true,
-    },
-    [KEYLOG_STYLE_CANVAS_BADGES] = {
-        .toast_text = "BADGES",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_RECEDE] = {
-        .toast_text = "RECEDE",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_CAD_HERO] = {
-        .toast_text = "CAD HERO",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_CADENCE] = {
-        .toast_text = "CADENCE",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_RECEIPT] = {
-        .toast_text = "RECEIPT",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_CRAWL] = {
-        .toast_text = "CRAWL",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_DANCING_BABY] = {
-        .toast_text = "BABY",
-        .is_canvas = true,
-    },
-    [KEYLOG_STYLE_CANVAS_BRAWL] = {
-        .toast_text = "BRAWL",
-        .is_canvas = true,
-    },
+    SCREEN_KEYLOG_STYLE_SPECS_TABLE
 };
 
 /* Shared static keystroke history ring buffer (512 events). */
@@ -155,18 +158,23 @@ static keylog_notify_cb_t notify_cb = NULL;
 /* Tracks standalone non-shift modifier tap vs hold-chord so chords don't spam CTL/ALT/GUI. */
 static uint32_t pending_mod_kc = 0;
 
+#ifdef SCREEN_HAS_KEYLOG_LABEL
 /* Static LVGL label buffers (zero heap allocation on keypress redraws). */
 static uint16_t cell_cp[KEYLOG_MAX_CELLS];
 static char wall_text_buf[KEYLOG_WALL_BUF_SIZE];
 static char cursor_text_buf[KEYLOG_CURSOR_BUF_SZ];
+#endif
 
+#ifdef SCREEN_ENABLE_BRAWL
 /* Single one-shot idle reset timer for BRAWL profile (zero polling timers while idle). */
 static struct keylog_widget *active_brawl_widget = NULL;
 static atomic_t brawl_last_keydown_ms = ATOMIC_INIT(0);
 
 static void brawl_idle_work_cb(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(brawl_idle_work, brawl_idle_work_cb);
+#endif
 
+#if defined(SCREEN_ENABLE_BRAWL) || defined(SCREEN_ENABLE_DANCING_BABY)
 static void trigger_keylog_notify(void) {
     k_mutex_lock(&keylog_mutex, K_FOREVER);
     keylog_notify_cb_t cb = notify_cb;
@@ -175,6 +183,7 @@ static void trigger_keylog_notify(void) {
         cb();
     }
 }
+#endif
 
 static void ring_push(uint8_t kind, char ch) {
     int64_t now_ms = k_uptime_get();
@@ -194,6 +203,7 @@ static void ring_push(uint8_t kind, char ch) {
     last_event_uptime_ms = now_ms;
     has_last_event_uptime = true;
 
+#ifdef SCREEN_ENABLE_RECEIPT
     /* For Typewriter Tape + Strikethrough: Backspace strikes the most recent unstruck char. */
     if (kind == KEYLOG_TOK_BSPC && ring_count > 0U) {
         uint16_t remaining = ring_count;
@@ -207,6 +217,7 @@ static void ring_push(uint8_t kind, char ch) {
             }
         }
     }
+#endif
 
     ring_buf[ring_head].kind = kind;
     ring_buf[ring_head].ch = ch;
@@ -412,6 +423,7 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
+#ifdef SCREEN_ENABLE_BRAWL
     /* Actuate BRAWL fight punch on every key-down while BRAWL is active. */
     bool brawl_advanced = false;
     if (ev->state && keylog_canvas_brawl_on_keypress()) {
@@ -422,20 +434,25 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
                                         K_MSEC(BRAWL_IDLE_TIMEOUT_MS));
         }
     }
+#endif
 
     if (ev->usage_page != HID_USAGE_KEY) {
+#ifdef SCREEN_ENABLE_BRAWL
         if (brawl_advanced) {
             trigger_keylog_notify();
         }
+#endif
         return ZMK_EV_EVENT_BUBBLE;
     }
 
     /* Omit standalone Shift presses completely so Shift never spams SHF. */
     if (ev->keycode == HID_USAGE_KEY_KEYBOARD_LEFTSHIFT ||
         ev->keycode == HID_USAGE_KEY_KEYBOARD_RIGHTSHIFT) {
+#ifdef SCREEN_ENABLE_BRAWL
         if (brawl_advanced) {
             trigger_keylog_notify();
         }
+#endif
         return ZMK_EV_EVENT_BUBBLE;
     }
 
@@ -444,9 +461,11 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     if (mod_kc_to_token(ev->keycode, &mod_kind)) {
         if (ev->state) {
             pending_mod_kc = ev->keycode;
+#ifdef SCREEN_ENABLE_BRAWL
             if (brawl_advanced) {
                 trigger_keylog_notify();
             }
+#endif
         } else if (pending_mod_kc == ev->keycode) {
             pending_mod_kc = 0;
             ring_push(mod_kind, 0);
@@ -461,8 +480,10 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     /* A real key was pressed while any modifier was down -> cancel standalone mod tap. */
     pending_mod_kc = 0;
 
+#ifdef SCREEN_ENABLE_DANCING_BABY
     /* Advance Dancing Baby Hacker-Typer lyric cursor on every non-modifier key-down. */
     bool baby_advanced = keylog_canvas_baby_on_keypress();
+#endif
 
     zmk_mod_flags_t mods =
         ev->implicit_modifiers | ev->explicit_modifiers | zmk_hid_get_explicit_mods();
@@ -471,8 +492,16 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
     struct keylog_event resolved;
     if (hid_to_event(ev->keycode, shifted, &resolved)) {
         ring_push(resolved.kind, resolved.ch);
+#if defined(SCREEN_ENABLE_BRAWL) && defined(SCREEN_ENABLE_DANCING_BABY)
     } else if (baby_advanced || brawl_advanced) {
         trigger_keylog_notify();
+#elif defined(SCREEN_ENABLE_DANCING_BABY)
+    } else if (baby_advanced) {
+        trigger_keylog_notify();
+#elif defined(SCREEN_ENABLE_BRAWL)
+    } else if (brawl_advanced) {
+        trigger_keylog_notify();
+#endif
     }
 
     return ZMK_EV_EVENT_BUBBLE;
@@ -481,6 +510,7 @@ static int keylog_keycode_listener(const zmk_event_t *eh) {
 ZMK_LISTENER(nice_view_gem_keylog, keylog_keycode_listener);
 ZMK_SUBSCRIPTION(nice_view_gem_keylog, zmk_keycode_state_changed);
 
+#ifdef SCREEN_HAS_KEYLOG_LABEL
 /* Format a keylog_event into 1..3 Unicode codepoints (max 3). */
 static uint8_t format_event_codepoints(const struct keylog_event *ev, bool symbolic,
                                        uint16_t out[3]) {
@@ -609,6 +639,9 @@ static size_t append_utf8(char *dst, size_t pos, size_t cap, uint16_t cp) {
     }
     return pos;
 }
+#endif /* SCREEN_HAS_KEYLOG_LABEL */
+
+#endif /* SCREEN_HAS_KEYLOG */
 
 static void cancel_toast_timer(struct keylog_widget *kw) {
     if (kw->toast_timer != NULL) {
@@ -617,6 +650,7 @@ static void cancel_toast_timer(struct keylog_widget *kw) {
     }
 }
 
+#ifdef SCREEN_ENABLE_DANCING_BABY
 static void stop_baby_timer(struct keylog_widget *kw) {
     if (kw->baby_timer != NULL) {
         lv_timer_del(kw->baby_timer);
@@ -627,7 +661,7 @@ static void stop_baby_timer(struct keylog_widget *kw) {
 static void baby_timer_cb(lv_timer_t *timer) {
     struct keylog_widget *kw = (struct keylog_widget *)timer->user_data;
     if (kw == NULL || !kw->visible || kw->anim_paused ||
-        kw->style != KEYLOG_STYLE_CANVAS_DANCING_BABY) {
+        kw->style != KEYLOG_STYLE_DANCING_BABY) {
         return;
     }
     keylog_canvas_baby_advance_frame();
@@ -637,7 +671,7 @@ static void baby_timer_cb(lv_timer_t *timer) {
 static void sync_baby_timer(struct keylog_widget *kw) {
     bool should_run =
         (kw != NULL && kw->visible && !kw->anim_paused &&
-         kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY);
+         kw->style == KEYLOG_STYLE_DANCING_BABY);
 
     if (should_run) {
         if (kw->baby_timer == NULL) {
@@ -650,6 +684,7 @@ static void sync_baby_timer(struct keylog_widget *kw) {
         stop_baby_timer(kw);
     }
 }
+#endif /* SCREEN_ENABLE_DANCING_BABY */
 
 static void toast_timer_cb(lv_timer_t *timer) {
     struct keylog_widget *kw = (struct keylog_widget *)timer->user_data;
@@ -676,10 +711,18 @@ static void show_toast(struct keylog_widget *kw, const char *text) {
     }
 }
 
+#ifdef SCREEN_HAS_KEYLOG
 static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_style_spec *spec) {
+#if !defined(SCREEN_HAS_KEYLOG_LABEL) || !defined(SCREEN_HAS_KEYLOG_CANVAS)
+    ARG_UNUSED(spec);
+#endif
+#ifdef SCREEN_ENABLE_DANCING_BABY
     /* Lock Dancing Baby to physical Dark Mode on Sharp MIP (see keylog_canvas_render). */
     bool effective_dark =
-        (kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? false : kw->dark_mode;
+        (kw->style == KEYLOG_STYLE_DANCING_BABY) ? false : kw->dark_mode;
+#else
+    bool effective_dark = kw->dark_mode;
+#endif
     lv_color_t bg = effective_dark ? lv_color_black() : lv_color_white();
     lv_color_t fg = effective_dark ? lv_color_white() : lv_color_black();
 
@@ -688,15 +731,22 @@ static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_st
 
     if (spec->is_canvas) {
         lv_obj_set_style_border_width(kw->container, 0, LV_PART_MAIN);
+#ifdef SCREEN_HAS_KEYLOG_LABEL
         lv_obj_add_flag(kw->wall_lbl, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(kw->cursor_lbl, LV_OBJ_FLAG_HIDDEN);
+#endif
+#ifdef SCREEN_HAS_SHARED_CANVAS
         if (kw->canvas != NULL) {
             lv_obj_clear_flag(kw->canvas, LV_OBJ_FLAG_HIDDEN);
         }
+#endif
     } else {
+#ifdef SCREEN_HAS_SHARED_CANVAS
         if (kw->canvas != NULL) {
             lv_obj_add_flag(kw->canvas, LV_OBJ_FLAG_HIDDEN);
         }
+#endif
+#ifdef SCREEN_HAS_KEYLOG_LABEL
         lv_obj_clear_flag(kw->wall_lbl, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(kw->cursor_lbl, LV_OBJ_FLAG_HIDDEN);
 
@@ -725,6 +775,7 @@ static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_st
         lv_obj_set_style_text_color(kw->cursor_lbl, bg, LV_PART_MAIN);
         lv_obj_set_style_text_line_space(kw->cursor_lbl, spec->line_space, LV_PART_MAIN);
         lv_obj_set_style_text_letter_space(kw->cursor_lbl, 0, LV_PART_MAIN);
+#endif
     }
 
     /* High-contrast 1-second profile toast pill. */
@@ -735,6 +786,7 @@ static void apply_style_visuals(struct keylog_widget *kw, const struct keylog_st
     lv_obj_set_style_border_width(kw->toast_lbl, 1, LV_PART_MAIN);
     lv_obj_set_style_border_opa(kw->toast_lbl, LV_OPA_COVER, LV_PART_MAIN);
 }
+#endif /* SCREEN_HAS_KEYLOG */
 
 void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent) {
     memset(kw, 0, sizeof(*kw));
@@ -746,6 +798,7 @@ void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent) {
     lv_obj_set_style_radius(kw->container, 0, LV_PART_MAIN);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_SCROLLABLE);
 
+#ifdef SCREEN_HAS_KEYLOG_LABEL
     kw->wall_lbl = lv_label_create(kw->container);
     lv_label_set_long_mode(kw->wall_lbl, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_pad_all(kw->wall_lbl, 0, LV_PART_MAIN);
@@ -754,8 +807,11 @@ void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent) {
     kw->cursor_lbl = lv_label_create(kw->container);
     lv_label_set_long_mode(kw->cursor_lbl, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_pad_all(kw->cursor_lbl, 0, LV_PART_MAIN);
+#endif
 
+#ifdef SCREEN_HAS_SHARED_CANVAS
     kw->canvas = keylog_canvas_create(kw->container);
+#endif
 
     kw->toast_lbl = lv_label_create(kw->container);
     lv_obj_set_style_text_font(kw->toast_lbl, &keylog_font_6x8, LV_PART_MAIN);
@@ -770,16 +826,20 @@ void keylog_widget_init(struct keylog_widget *kw, lv_obj_t *parent) {
     kw->visible = false;
 }
 
+#ifdef SCREEN_HAS_KEYLOG
 void keylog_widget_refresh(struct keylog_widget *kw) {
     if (kw == NULL || kw->container == NULL || !kw->visible || kw->style >= KEYLOG_STYLE_COUNT) {
         return;
     }
 
     const struct keylog_style_spec *spec = &style_specs[kw->style];
+#ifdef SCREEN_HAS_KEYLOG_CANVAS
     if (spec->is_canvas) {
         keylog_canvas_render(kw->canvas, kw->style, kw->dark_mode);
         return;
     }
+#endif
+#ifdef SCREEN_HAS_KEYLOG_LABEL
     const uint16_t total_cells = (uint16_t)spec->cols * spec->rows;
 
     uint16_t write_pos = total_cells;
@@ -862,12 +922,16 @@ void keylog_widget_refresh(struct keylog_widget *kw) {
     lv_obj_set_pos(kw->cursor_lbl, cur_x, cur_y);
     lv_obj_set_size(kw->cursor_lbl, cur_w, cur_h);
     lv_label_set_text_static(kw->cursor_lbl, cursor_text_buf);
+#else
+    ARG_UNUSED(spec);
+#endif /* SCREEN_HAS_KEYLOG_LABEL */
 }
 
+#ifdef SCREEN_ENABLE_BRAWL
 static void brawl_idle_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
     struct keylog_widget *kw = active_brawl_widget;
-    if (kw == NULL || !kw->visible || kw->style != KEYLOG_STYLE_CANVAS_BRAWL) {
+    if (kw == NULL || !kw->visible || kw->style != KEYLOG_STYLE_BRAWL) {
         keylog_canvas_brawl_reset_idle();
         return;
     }
@@ -889,6 +953,7 @@ static void brawl_idle_work_cb(struct k_work *work) {
     keylog_canvas_brawl_reset_idle();
     keylog_widget_refresh(kw);
 }
+#endif /* SCREEN_ENABLE_BRAWL */
 
 void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, bool dark_mode) {
     if (kw == NULL || kw->container == NULL || style >= KEYLOG_STYLE_COUNT) {
@@ -896,21 +961,28 @@ void keylog_widget_enter(struct keylog_widget *kw, enum keylog_style_id style, b
     }
 
     const struct keylog_style_spec *spec = &style_specs[style];
-    bool is_brawl = (style == KEYLOG_STYLE_CANVAS_BRAWL);
+#ifdef SCREEN_ENABLE_BRAWL
+    bool is_brawl = (style == KEYLOG_STYLE_BRAWL);
     k_work_cancel_delayable(&brawl_idle_work);
     active_brawl_widget = is_brawl ? kw : NULL;
+#endif
 
     kw->style = style;
-    kw->style = KEYLOG_STYLE_COUNT;
     kw->dark_mode = dark_mode;
     kw->visible = true;
-    keylog_canvas_baby_set_active(style == KEYLOG_STYLE_CANVAS_DANCING_BABY);
+#ifdef SCREEN_ENABLE_DANCING_BABY
+    keylog_canvas_baby_set_active(style == KEYLOG_STYLE_DANCING_BABY);
+#endif
+#ifdef SCREEN_ENABLE_BRAWL
     keylog_canvas_brawl_set_active(is_brawl);
+#endif
 
     apply_style_visuals(kw, spec);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
     keylog_widget_refresh(kw);
+#ifdef SCREEN_ENABLE_DANCING_BABY
     sync_baby_timer(kw);
+#endif
     show_toast(kw, spec->toast_text);
 }
 
@@ -920,16 +992,19 @@ void keylog_widget_set_theme(struct keylog_widget *kw, bool dark_mode, bool show
     }
 
     kw->dark_mode = dark_mode;
+#ifdef SCREEN_ENABLE_DANCING_BABY
     /* Dancing Baby profile is locked to Dark Mode; ignore runtime theme toggles visually. */
-    if (kw->style == KEYLOG_STYLE_CANVAS_DANCING_BABY) {
+    if (kw->style == KEYLOG_STYLE_DANCING_BABY) {
         return;
     }
+#endif
     apply_style_visuals(kw, &style_specs[kw->style]);
     keylog_widget_refresh(kw);
     if (show_theme_toast) {
         show_toast(kw, dark_mode ? "DARK" : "LIGHT");
     }
 }
+#endif /* SCREEN_HAS_KEYLOG */
 
 void keylog_widget_leave(struct keylog_widget *kw) {
     if (kw == NULL || kw->container == NULL) {
@@ -937,13 +1012,19 @@ void keylog_widget_leave(struct keylog_widget *kw) {
     }
 
     cancel_toast_timer(kw);
+#ifdef SCREEN_ENABLE_DANCING_BABY
     stop_baby_timer(kw);
+#endif
+#ifdef SCREEN_ENABLE_BRAWL
     k_work_cancel_delayable(&brawl_idle_work);
     if (active_brawl_widget == kw) {
         active_brawl_widget = NULL;
     }
-    keylog_canvas_baby_set_active(false);
     keylog_canvas_brawl_set_active(false);
+#endif
+#ifdef SCREEN_ENABLE_DANCING_BABY
+    keylog_canvas_baby_set_active(false);
+#endif
     if (kw->toast_lbl != NULL) {
         lv_obj_add_flag(kw->toast_lbl, LV_OBJ_FLAG_HIDDEN);
     }
@@ -951,14 +1032,18 @@ void keylog_widget_leave(struct keylog_widget *kw) {
     kw->visible = false;
 }
 
+#ifdef SCREEN_HAS_KEYLOG
 void keylog_widget_set_paused(struct keylog_widget *kw, bool paused) {
     if (kw == NULL) {
         return;
     }
     kw->anim_paused = paused;
+#ifdef SCREEN_ENABLE_DANCING_BABY
     sync_baby_timer(kw);
+#endif
 
-    if (kw->style == KEYLOG_STYLE_CANVAS_BRAWL) {
+#ifdef SCREEN_ENABLE_BRAWL
+    if (kw->style == KEYLOG_STYLE_BRAWL) {
         if (paused) {
             /* Suppress pending SPI redraw while Mouse layer or ZMK IDLE is active. */
             k_work_cancel_delayable(&brawl_idle_work);
@@ -967,8 +1052,11 @@ void keylog_widget_set_paused(struct keylog_widget *kw, bool paused) {
             keylog_widget_refresh(kw);
         }
     }
+#endif
 }
+#endif /* SCREEN_HAS_KEYLOG */
 
+#ifdef SCREEN_HAS_PORTRAIT
 static void apply_portrait_visuals(struct keylog_widget *kw, bool dark_mode) {
     lv_color_t bg = dark_mode ? lv_color_black() : lv_color_white();
     lv_color_t fg = dark_mode ? lv_color_white() : lv_color_black();
@@ -976,8 +1064,10 @@ static void apply_portrait_visuals(struct keylog_widget *kw, bool dark_mode) {
     lv_obj_set_style_bg_color(kw->container, bg, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(kw->container, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(kw->container, 0, LV_PART_MAIN);
+#ifdef SCREEN_HAS_KEYLOG_LABEL
     lv_obj_add_flag(kw->wall_lbl, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(kw->cursor_lbl, LV_OBJ_FLAG_HIDDEN);
+#endif
     if (kw->canvas != NULL) {
         lv_obj_clear_flag(kw->canvas, LV_OBJ_FLAG_HIDDEN);
     }
@@ -996,19 +1086,25 @@ void keylog_widget_enter_portrait(struct keylog_widget *kw, const struct status_
         return;
     }
 
+#ifdef SCREEN_ENABLE_BRAWL
     k_work_cancel_delayable(&brawl_idle_work);
     active_brawl_widget = NULL;
+    keylog_canvas_brawl_set_active(false);
+#endif
+#ifdef SCREEN_ENABLE_DANCING_BABY
     stop_baby_timer(kw);
     keylog_canvas_baby_set_active(false);
-    keylog_canvas_brawl_set_active(false);
+#endif
 
+#ifdef SCREEN_HAS_KEYLOG
     kw->style = KEYLOG_STYLE_COUNT;
+#endif
     kw->dark_mode = dark_mode;
     kw->visible = true;
     apply_portrait_visuals(kw, dark_mode);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
     keylog_canvas_render_portrait(kw->canvas, state, kw->dark_mode);
-    show_toast(kw, "PORTRAIT");
+    show_toast(kw, SCREEN_TOAST_PORTRAIT);
 }
 
 void keylog_widget_refresh_portrait(struct keylog_widget *kw, const struct status_state *state) {
@@ -1030,3 +1126,6 @@ void keylog_widget_set_portrait_theme(struct keylog_widget *kw, const struct sta
         show_toast(kw, dark_mode ? "DARK" : "LIGHT");
     }
 }
+#endif /* SCREEN_HAS_PORTRAIT */
+
+#endif /* SCREEN_HAS_KEYLOG_WIDGET */

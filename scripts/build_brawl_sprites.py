@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 Build 5 keystroke-actuated 144x168 1-bit monochrome fight frames for the BRAWL
-profile (Homestar Runner vs. Strong Bad) directly from animations/homestar_strongbad_ref.png.
+profile (Homestar Runner vs. Strong Bad) directly from library/portraits/homestar_strongbad_ref.png.
 
 Outputs:
   - boards/shields/nice_view_gem/assets/brawl_frames.h
   - boards/shields/nice_view_gem/assets/brawl_frames.c
-  - animations/previews/brawl_preview.gif (4x upscaled animated preview)
+  - library/previews/brawl_preview.gif (4x upscaled animated preview)
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-REF_PATH = REPO_ROOT / "animations" / "homestar_strongbad_ref.png"
-PREVIEW_DIR = REPO_ROOT / "animations" / "previews"
+REF_PATH = REPO_ROOT / "library" / "portraits" / "homestar_strongbad_ref.png"
+PREVIEW_DIR = REPO_ROOT / "library" / "previews"
 PREVIEW_GIF_PATH = PREVIEW_DIR / "brawl_preview.gif"
 ASSETS_DIR = REPO_ROOT / "boards" / "shields" / "nice_view_gem" / "assets"
 OUT_H = ASSETS_DIR / "brawl_frames.h"

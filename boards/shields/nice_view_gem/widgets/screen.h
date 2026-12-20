@@ -2,38 +2,18 @@
 
 #include <lvgl.h>
 #include <zephyr/kernel.h>
+#include "screen_manifest_gen.h"
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
 #include "keylog.h"
+#endif
 #include "util.h"
 
 /*
- * Extensible central screen profiles.
- * Add or remove profiles before SCREEN_PROFILE_COUNT and keep `screen_profiles[]`
- * in widgets/screen.c in sync.
+ * Central screen profiles generated from screens.json via scripts/sync_screens.py.
+ * Edit screens.json and run `python3 scripts/sync_screens.py` to add, remove, or reorder.
  */
 enum nice_view_gem_profile_id {
-    SCREEN_PROFILE_STATUS = 0,    /* Profile 1: Default WPM / Battery / Layer / BLE HUD */
-    SCREEN_PROFILE_ANIMATION = 1, /* Profile 2: Full-screen 1-bit GIF animation(s) */
-
-    /* --- Keypress Wall Showcase (4 label styles; theme toggled via &toggle_theme) --- */
-    SCREEN_PROFILE_KEYLOG_6X8,
-    SCREEN_PROFILE_KEYLOG_8X8,
-    SCREEN_PROFILE_KEYLOG_6X8_SYM,
-    SCREEN_PROFILE_KEYLOG_6X12_SYM,
-    /* --- End Keypress Wall Showcase --- */
-
-    /* --- 1-Bit Canvas Showcase (8 styles, shared buffer; theme toggled via &toggle_theme) --- */
-    SCREEN_PROFILE_CANVAS_BADGES,
-    SCREEN_PROFILE_CANVAS_RECEDE,
-    SCREEN_PROFILE_CANVAS_CAD_HERO,
-    SCREEN_PROFILE_CANVAS_CADENCE,
-    SCREEN_PROFILE_CANVAS_RECEIPT,
-    SCREEN_PROFILE_CANVAS_CRAWL,
-    SCREEN_PROFILE_CANVAS_DANCING_BABY,
-    SCREEN_PROFILE_BRAWL,
-    /* --- End 1-Bit Canvas Showcase --- */
-
-    SCREEN_PROFILE_PORTRAIT, /* Custom Portrait Status Screen (Split Battery + BT Halo Arc) */
-
+    SCREEN_PROFILE_ENUM_ITEMS
     SCREEN_PROFILE_COUNT
 };
 
@@ -42,7 +22,9 @@ struct zmk_widget_screen {
     lv_obj_t *obj;
     lv_obj_t *canvas;
     lv_obj_t *anim_obj;
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
     struct keylog_widget keylog;
+#endif
     lv_color_t cbuf[SCREEN_WIDTH * SCREEN_HEIGHT];
     struct status_state state;
 };

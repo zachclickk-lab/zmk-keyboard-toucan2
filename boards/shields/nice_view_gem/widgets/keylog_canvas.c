@@ -14,23 +14,35 @@
 #include <string.h>
 
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
 
-#include "../assets/brawl_frames.h"
-#include "../assets/dancing_baby_frames.h"
-#include "../assets/keylog_fonts.h"
-#include "../assets/portrait_status.h"
 #include "keylog_canvas.h"
+#ifdef SCREEN_ENABLE_BRAWL
+#include "../assets/brawl_frames.h"
+#endif
+#ifdef SCREEN_ENABLE_DANCING_BABY
+#include "../assets/dancing_baby_frames.h"
+#endif
+#if defined(SCREEN_HAS_RING_CANVAS) || defined(SCREEN_ENABLE_DANCING_BABY)
+#include "../assets/keylog_fonts.h"
+#endif
+#ifdef SCREEN_HAS_PORTRAIT
+#include "../assets/portrait_status.h"
+#endif
 #include "util.h"
+
+#ifdef SCREEN_HAS_SHARED_CANVAS
 
 #define CANVAS_W             SCREEN_WIDTH
 #define CANVAS_H             SCREEN_HEIGHT
 #define CANVAS_STRIDE        ((CANVAS_W + 7U) / 8U) /* 18 bytes/row */
 #define CANVAS_PALETTE_BYTES (2U * sizeof(lv_color32_t))
 
-/* Single static 1-bit buffer shared by all 6 canvas profiles (~3,032 B). */
+/* Single static 1-bit buffer shared by all active canvas profiles (~3,032 B). */
 static LV_ATTRIBUTE_MEM_ALIGN uint8_t
     keylog_canvas_buf[LV_CANVAS_BUF_SIZE_INDEXED_1BIT(CANVAS_W, CANVAS_H)];
 
+#ifdef SCREEN_ENABLE_RECEDE
 /* ---------------------------------------------------------------------------
  * Compact 3x5 (in 4x6 cell) 1-bit bitmap table strictly for RECEDE top band.
  * 64 ASCII + 9 symbol glyphs (~144 B Flash). Lowercase a-z folds to A-Z.
@@ -137,6 +149,7 @@ static uint16_t lookup_3x5_glyph(uint32_t cp) {
         return G3X5(7, 1, 3, 0, 2); /* '?' */
     }
 }
+#endif /* SCREEN_ENABLE_RECEDE */
 
 /* ---------------------------------------------------------------------------
  * Shared 1-bit drawing primitives
@@ -269,6 +282,7 @@ void keylog_canvas_draw_glyph(const lv_font_t *font, int16_t x, int16_t y, uint3
     }
 }
 
+#ifdef SCREEN_ENABLE_RECEDE
 static void draw_glyph_4x6(int16_t x, int16_t y, uint32_t cp, bool inverted) {
     uint16_t bits = lookup_3x5_glyph(cp);
     bool ink = !inverted;
@@ -281,7 +295,9 @@ static void draw_glyph_4x6(int16_t x, int16_t y, uint32_t cp, bool inverted) {
         }
     }
 }
+#endif /* SCREEN_ENABLE_RECEDE */
 
+#if defined(SCREEN_ENABLE_BADGES) || defined(SCREEN_ENABLE_CAD_HERO) || defined(SCREEN_ENABLE_CADENCE)
 static void draw_str_6x8(int16_t x, int16_t y, const char *s, uint8_t scale, bool inverted) {
     int16_t cx = x;
     int16_t step = (int16_t)(6 * scale);
@@ -291,11 +307,13 @@ static void draw_str_6x8(int16_t x, int16_t y, const char *s, uint8_t scale, boo
         s++;
     }
 }
+#endif
 
 /* ---------------------------------------------------------------------------
- * Token formatting helpers shared across the 5 canvas styles
+ * Token formatting helpers shared across canvas styles
  * --------------------------------------------------------------------------- */
 
+#if defined(SCREEN_ENABLE_BADGES) || defined(SCREEN_ENABLE_CAD_HERO)
 static const char *event_badge_label(const struct keylog_event *ev) {
     switch (ev->kind) {
     case KEYLOG_TOK_SPACE:
@@ -328,7 +346,9 @@ static const char *event_badge_label(const struct keylog_event *ev) {
         return "?";
     }
 }
+#endif
 
+#if defined(SCREEN_ENABLE_RECEDE) || defined(SCREEN_ENABLE_CAD_HERO) || defined(SCREEN_ENABLE_CADENCE)
 static uint16_t event_to_symbol_cp(const struct keylog_event *ev) {
     if (ev->kind == KEYLOG_TOK_CHAR) {
         return (uint8_t)ev->ch;
@@ -363,33 +383,39 @@ static uint16_t event_to_symbol_cp(const struct keylog_event *ev) {
         return '?';
     }
 }
+#endif
 
 /* ---------------------------------------------------------------------------
  * Shared scratch union (keeps display workqueue stack usage flat)
  * --------------------------------------------------------------------------- */
+#ifdef SCREEN_ENABLE_RECEDE
 #define RECEDE_COLS       23U
 #define RECEDE_BOT_ROWS   2U
 #define RECEDE_MID_ROWS   7U
 #define RECEDE_TOP_ROWS   11U
 #define RECEDE_MAX_LINES  (RECEDE_BOT_ROWS + RECEDE_MID_ROWS + RECEDE_TOP_ROWS) /* 20 lines */
 
-#define CADENCE_MAX_ROWS  18U
-#define CADENCE_CHUNK_MAX 9U
-
-#define CRAWL_COLS        16U
-#define CRAWL_MAX_LINES   24U
-#define CRAWL_TEXT_MAX    384U
-
 struct recede_line {
     uint8_t len;
     uint16_t cps[RECEDE_COLS];
 };
+#endif
+
+#ifdef SCREEN_ENABLE_CADENCE
+#define CADENCE_MAX_ROWS  18U
+#define CADENCE_CHUNK_MAX 9U
 
 struct cadence_row {
     uint16_t avg_ms;
     uint8_t len;
     uint16_t cps[CADENCE_CHUNK_MAX];
 };
+#endif
+
+#ifdef SCREEN_ENABLE_CRAWL
+#define CRAWL_COLS        16U
+#define CRAWL_MAX_LINES   24U
+#define CRAWL_TEXT_MAX    384U
 
 struct crawl_line {
     uint8_t len;
@@ -400,13 +426,23 @@ struct crawl_scratch {
     struct crawl_line lines[CRAWL_MAX_LINES];
     char text[CRAWL_TEXT_MAX];
 };
+#endif
 
+#if defined(SCREEN_ENABLE_RECEDE) || defined(SCREEN_ENABLE_CADENCE) || defined(SCREEN_ENABLE_CRAWL)
 static union {
+#ifdef SCREEN_ENABLE_RECEDE
     struct recede_line recede_lines[RECEDE_MAX_LINES];
+#endif
+#ifdef SCREEN_ENABLE_CADENCE
     struct cadence_row cadence_rows[CADENCE_MAX_ROWS];
+#endif
+#ifdef SCREEN_ENABLE_CRAWL
     struct crawl_scratch crawl;
+#endif
 } canvas_scratch;
+#endif
 
+#ifdef SCREEN_ENABLE_BADGES
 /* ---------------------------------------------------------------------------
  * Canvas Style 1 — Inverted Inline Token Badges ("BADGES")
  * --------------------------------------------------------------------------- */
@@ -495,7 +531,9 @@ static void render_badges(uint16_t count) {
         keylog_canvas_fill_rect(draw_x, draw_y, 6, 9, true);
     }
 }
+#endif /* SCREEN_ENABLE_BADGES */
 
+#ifdef SCREEN_ENABLE_RECEDE
 /* ---------------------------------------------------------------------------
  * Canvas Style 2 — Perspective Receding History ("RECEDE")
  * Seamless vertical upward line-by-line scroll with no band dividers:
@@ -580,7 +618,9 @@ static void render_recede(uint16_t count) {
         }
     }
 }
+#endif /* SCREEN_ENABLE_RECEDE */
 
+#ifdef SCREEN_ENABLE_CAD_HERO
 /* ---------------------------------------------------------------------------
  * Profile 13 — Split-Hero CAD Readout ("CAD HERO")
  * Top ~65% (108px): dense 6x8 symbolic wall (23x13 = 299 cells)
@@ -685,7 +725,9 @@ static void render_cad_hero(uint16_t count) {
     snprintf(line_buf, sizeof(line_buf), "WPM: %u", (unsigned int)wpm);
     draw_str_6x8(62, 150, line_buf, 1U, false);
 }
+#endif /* SCREEN_ENABLE_CAD_HERO */
 
+#ifdef SCREEN_ENABLE_CADENCE
 /* ---------------------------------------------------------------------------
  * Canvas Style 4 — Cadence / Rhythm Ticker ("CADENCE")
  * Vertical divider at x = 34; left speed bar (0..32px), right "<XXX>ms | <chunk>"
@@ -781,7 +823,9 @@ static void render_cadence(uint16_t count) {
         }
     }
 }
+#endif /* SCREEN_ENABLE_CADENCE */
 
+#ifdef SCREEN_ENABLE_RECEIPT
 /* ---------------------------------------------------------------------------
  * Profile 15 — Typewriter Tape + Strikethrough ("RECEIPT")
  * ~22-column thermal receipt in 6x8; Backspace marks struck=true with 1px line.
@@ -876,7 +920,9 @@ static void render_receipt(uint16_t count) {
         keylog_canvas_fill_rect(gx, gy, 6, 7, true);
     }
 }
+#endif /* SCREEN_ENABLE_RECEIPT */
 
+#ifdef SCREEN_ENABLE_CRAWL
 /* ---------------------------------------------------------------------------
  * Canvas Style 6 — Star Wars Opening Crawl ("CRAWL")
  * True 3D perspective plane projection: every scanline continuously tapers in
@@ -1144,7 +1190,9 @@ static void render_crawl(uint16_t count) {
         }
     }
 }
+#endif /* SCREEN_ENABLE_CRAWL */
 
+#ifdef SCREEN_ENABLE_DANCING_BABY
 /* ---------------------------------------------------------------------------
  * Style 7: Dancing Baby + Keypress-Driven Stepped Lyrics ("Hacker Typer")
  * --------------------------------------------------------------------------- */
@@ -1393,7 +1441,9 @@ static void render_dancing_baby(void) {
         }
     }
 }
+#endif /* SCREEN_ENABLE_DANCING_BABY */
 
+#ifdef SCREEN_ENABLE_BRAWL
 /* ---------------------------------------------------------------------------
  * Style 8: Homestar Runner vs. Strong Bad Keystroke-Actuated Brawl ("BRAWL")
  * --------------------------------------------------------------------------- */
@@ -1452,7 +1502,9 @@ static void render_brawl(lv_obj_t *canvas, bool dark_mode) {
     }
     memcpy(&keylog_canvas_buf[CANVAS_PALETTE_BYTES], brawl_frames[frame_idx], BRAWL_FRAME_BYTES);
 }
+#endif /* SCREEN_ENABLE_BRAWL */
 
+#ifdef SCREEN_HAS_PORTRAIT
 /* ---------------------------------------------------------------------------
  * Custom Portrait Status Screen ("PORTRAIT"):
  *   - Full-screen 144x168 1-bit Atkinson dithered portrait
@@ -1589,6 +1641,7 @@ void keylog_canvas_render_portrait(lv_obj_t *canvas, const struct status_state *
 
     lv_obj_invalidate(canvas);
 }
+#endif /* SCREEN_HAS_PORTRAIT */
 
 /* ---------------------------------------------------------------------------
  * Public canvas lifecycle & dispatch
@@ -1603,55 +1656,86 @@ lv_obj_t *keylog_canvas_create(lv_obj_t *parent) {
     return canvas;
 }
 
+#ifdef SCREEN_HAS_KEYLOG_CANVAS
 void keylog_canvas_render(lv_obj_t *canvas, enum keylog_style_id style, bool dark_mode) {
     if (canvas == NULL) {
         return;
     }
 
-    if (style == KEYLOG_STYLE_CANVAS_BRAWL) {
+#ifdef SCREEN_ENABLE_BRAWL
+    if (style == KEYLOG_STYLE_BRAWL) {
         render_brawl(canvas, dark_mode);
         lv_obj_invalidate(canvas);
         return;
     }
+#endif
 
+#if defined(SCREEN_HAS_RING_CANVAS) || defined(SCREEN_ENABLE_DANCING_BABY)
     /*
      * Dancing Baby is locked to PHYSICAL Dark Mode on Sharp MIP (sharp,ls0xx):
      * under LV_COLOR_DEPTH_1, lv_color_white() renders as physical black and
      * lv_color_black() renders as physical white/silver, so passing dark_mode=false
      * sets palette[0]=physical black bg and palette[1]=physical white baby/lyrics.
      */
-    bool effective_dark = (style == KEYLOG_STYLE_CANVAS_DANCING_BABY) ? false : dark_mode;
+#ifdef SCREEN_ENABLE_DANCING_BABY
+    bool effective_dark = (style == KEYLOG_STYLE_DANCING_BABY) ? false : dark_mode;
+#else
+    bool effective_dark = dark_mode;
+#endif
     keylog_canvas_clear(canvas, effective_dark);
 
     keylog_ring_lock();
+#ifdef SCREEN_HAS_RING_CANVAS
     uint16_t count = keylog_ring_count_locked();
+#endif
 
     switch (style) {
-    case KEYLOG_STYLE_CANVAS_BADGES:
+#ifdef SCREEN_ENABLE_BADGES
+    case KEYLOG_STYLE_BADGES:
         render_badges(count);
         break;
-    case KEYLOG_STYLE_CANVAS_RECEDE:
+#endif
+#ifdef SCREEN_ENABLE_RECEDE
+    case KEYLOG_STYLE_RECEDE:
         render_recede(count);
         break;
-    case KEYLOG_STYLE_CANVAS_CAD_HERO:
+#endif
+#ifdef SCREEN_ENABLE_CAD_HERO
+    case KEYLOG_STYLE_CAD_HERO:
         render_cad_hero(count);
         break;
-    case KEYLOG_STYLE_CANVAS_CADENCE:
+#endif
+#ifdef SCREEN_ENABLE_CADENCE
+    case KEYLOG_STYLE_CADENCE:
         render_cadence(count);
         break;
-    case KEYLOG_STYLE_CANVAS_RECEIPT:
+#endif
+#ifdef SCREEN_ENABLE_RECEIPT
+    case KEYLOG_STYLE_RECEIPT:
         render_receipt(count);
         break;
-    case KEYLOG_STYLE_CANVAS_CRAWL:
+#endif
+#ifdef SCREEN_ENABLE_CRAWL
+    case KEYLOG_STYLE_CRAWL:
         render_crawl(count);
         break;
-    case KEYLOG_STYLE_CANVAS_DANCING_BABY:
+#endif
+#ifdef SCREEN_ENABLE_DANCING_BABY
+    case KEYLOG_STYLE_DANCING_BABY:
         render_dancing_baby();
         break;
+#endif
     default:
         break;
     }
 
     keylog_ring_unlock();
     lv_obj_invalidate(canvas);
+#else
+    ARG_UNUSED(style);
+    ARG_UNUSED(dark_mode);
+#endif
 }
+#endif /* SCREEN_HAS_KEYLOG_CANVAS */
+
+#endif /* SCREEN_HAS_SHARED_CANVAS */

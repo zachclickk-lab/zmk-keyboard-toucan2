@@ -43,37 +43,53 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include "layer.h"
 #endif
 
+#ifdef SCREEN_HAS_GIF
 #include "../assets/custom_animations.h"
+#endif
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
 #include "keylog.h"
+#endif
 #include "screen.h"
 #include "sleep.h"
 
 static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
 
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
 #define MOUSE_LAYER_INDEX         4U   /* Layer 4 (MOUSE / "MOU") in config/toucan.keymap */
+#endif
+#ifdef SCREEN_HAS_GIF
 #define GIF_MIN_FRAME_INTERVAL_MS 140U /* ~7 FPS cap to prevent Sharp MIP SPI bus saturation */
+#endif
 
-/* Active screen profile and custom GIF animation state (managed on display work queue). */
+/* Active screen profile and runtime state (managed on display work queue). */
 static uint8_t active_profile =
     (CONFIG_NICE_VIEW_GEM_DEFAULT_PROFILE < SCREEN_PROFILE_COUNT)
         ? CONFIG_NICE_VIEW_GEM_DEFAULT_PROFILE
-        : SCREEN_PROFILE_STATUS;
+        : 0U;
+#ifdef SCREEN_HAS_GIF
 static uint8_t active_anim_idx = 0;
+#endif
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
 static bool is_anim_paused = false;
 static bool is_mouse_layer_active = false;
-static bool theme_dark = false; /* Runtime theme for typing profiles; resets to Light on boot */
+#endif
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
+static bool theme_dark = false; /* Runtime theme for typing/portrait profiles; resets to Light on boot */
+#endif
 
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
 static bool is_animation_playback_paused(void) {
     return is_anim_paused || is_mouse_layer_active;
 }
+#endif
 
-#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+#if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
 static lv_timer_t *anim_cycle_timer = NULL;
 static int64_t last_anim_cycle_ms = 0;
 #endif
 
 /**
- * Extensible screen profile registry.
+ * Extensible screen profile registry (populated from screens.json via SCREEN_PROFILES_TABLE).
  *
  * - Canvas-based profiles set `.uses_canvas = true` and implement `.draw_canvas`
  *   to render onto `widget->canvas` (144x168).
@@ -83,13 +99,16 @@ static int64_t last_anim_cycle_ms = 0;
 struct screen_profile_ops {
     const char *name;
     bool uses_canvas;
+    bool is_gif;
     bool is_keylog;
-    uint8_t keylog_style;
+    bool is_portrait;
+    uint8_t param; /* anim_idx for GIF profiles, keylog_style for keylog profiles */
     void (*draw_canvas)(lv_obj_t *canvas, const struct status_state *state);
     void (*on_enter)(struct zmk_widget_screen *widget, uint8_t param);
     void (*on_leave)(struct zmk_widget_screen *widget);
 };
 
+#ifdef SCREEN_HAS_STATUS
 static void draw_status_profile_canvas(lv_obj_t *canvas, const struct status_state *state) {
     draw_output_status(canvas, state);
 #if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
@@ -101,8 +120,25 @@ static void draw_status_profile_canvas(lv_obj_t *canvas, const struct status_sta
     draw_battery_peripheral_status(canvas, state);
 }
 
+#define STATUS_PROFILE_ENTRY(_name)                                                                \
+    {                                                                                              \
+        .name = (_name),                                                                           \
+        .uses_canvas = true,                                                                       \
+        .is_gif = false,                                                                           \
+        .is_keylog = false,                                                                        \
+        .is_portrait = false,                                                                      \
+        .param = 0U,                                                                               \
+        .draw_canvas = draw_status_profile_canvas,                                                 \
+        .on_enter = NULL,                                                                          \
+        .on_leave = NULL,                                                                          \
+    }
+#endif /* SCREEN_HAS_STATUS */
+
+#ifdef SCREEN_HAS_GIF
+static bool is_active_profile_gif(void);
+
 static void configure_widget_animation(struct zmk_widget_screen *widget) {
-    if (widget->anim_obj == NULL) {
+    if (widget->anim_obj == NULL || active_anim_idx >= CUSTOM_ANIM_COUNT) {
         return;
     }
 
@@ -122,16 +158,18 @@ static void configure_widget_animation(struct zmk_widget_screen *widget) {
     lv_animimg_set_duration(widget->anim_obj, duration_ms);
     lv_animimg_set_repeat_count(widget->anim_obj, LV_ANIM_REPEAT_INFINITE);
 
-    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_animation_playback_paused() &&
+    if (is_active_profile_gif() && !is_animation_playback_paused() &&
         !is_sleep_screen_active() && entry->frame_count > 1) {
         lv_animimg_start(widget->anim_obj);
     }
 }
 
-static void anim_profile_on_enter(struct zmk_widget_screen *widget, uint8_t param) {
-    ARG_UNUSED(param);
+static void anim_profile_on_enter(struct zmk_widget_screen *widget, uint8_t anim_idx) {
     if (widget->anim_obj == NULL) {
         return;
+    }
+    if (anim_idx < CUSTOM_ANIM_COUNT) {
+        active_anim_idx = anim_idx;
     }
     lv_obj_clear_flag(widget->anim_obj, LV_OBJ_FLAG_HIDDEN);
     configure_widget_animation(widget);
@@ -145,6 +183,21 @@ static void anim_profile_on_leave(struct zmk_widget_screen *widget) {
     lv_obj_add_flag(widget->anim_obj, LV_OBJ_FLAG_HIDDEN);
 }
 
+#define GIF_PROFILE_ENTRY(_name, _anim_idx)                                                        \
+    {                                                                                              \
+        .name = (_name),                                                                           \
+        .uses_canvas = false,                                                                      \
+        .is_gif = true,                                                                            \
+        .is_keylog = false,                                                                        \
+        .is_portrait = false,                                                                      \
+        .param = (uint8_t)(_anim_idx),                                                             \
+        .draw_canvas = NULL,                                                                       \
+        .on_enter = anim_profile_on_enter,                                                         \
+        .on_leave = anim_profile_on_leave,                                                         \
+    }
+#endif /* SCREEN_HAS_GIF */
+
+#ifdef SCREEN_HAS_KEYLOG
 static void keylog_profile_on_enter(struct zmk_widget_screen *widget, uint8_t style) {
     keylog_widget_enter(&widget->keylog, (enum keylog_style_id)style, theme_dark);
     keylog_widget_set_paused(&widget->keylog, is_animation_playback_paused());
@@ -154,6 +207,21 @@ static void keylog_profile_on_leave(struct zmk_widget_screen *widget) {
     keylog_widget_leave(&widget->keylog);
 }
 
+#define KEYLOG_PROFILE_ENTRY(_name, _style)                                                        \
+    {                                                                                              \
+        .name = (_name),                                                                           \
+        .uses_canvas = false,                                                                      \
+        .is_gif = false,                                                                           \
+        .is_keylog = true,                                                                         \
+        .is_portrait = false,                                                                      \
+        .param = (uint8_t)(_style),                                                                \
+        .draw_canvas = NULL,                                                                       \
+        .on_enter = keylog_profile_on_enter,                                                       \
+        .on_leave = keylog_profile_on_leave,                                                       \
+    }
+#endif /* SCREEN_HAS_KEYLOG */
+
+#ifdef SCREEN_HAS_PORTRAIT
 static void portrait_profile_on_enter(struct zmk_widget_screen *widget, uint8_t param) {
     ARG_UNUSED(param);
     keylog_widget_enter_portrait(&widget->keylog, &widget->state, theme_dark);
@@ -163,76 +231,36 @@ static void portrait_profile_on_leave(struct zmk_widget_screen *widget) {
     keylog_widget_leave(&widget->keylog);
 }
 
-#define KEYLOG_PROFILE_ENTRY(_name, _style)                                                        \
+#define PORTRAIT_PROFILE_ENTRY(_name)                                                              \
     {                                                                                              \
         .name = (_name),                                                                           \
         .uses_canvas = false,                                                                      \
-        .is_keylog = true,                                                                         \
-        .keylog_style = (uint8_t)(_style),                                                         \
+        .is_gif = false,                                                                           \
+        .is_keylog = false,                                                                        \
+        .is_portrait = true,                                                                       \
+        .param = 0U,                                                                               \
         .draw_canvas = NULL,                                                                       \
-        .on_enter = keylog_profile_on_enter,                                                       \
-        .on_leave = keylog_profile_on_leave,                                                       \
+        .on_enter = portrait_profile_on_enter,                                                     \
+        .on_leave = portrait_profile_on_leave,                                                     \
     }
+#endif /* SCREEN_HAS_PORTRAIT */
 
 static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
-    [SCREEN_PROFILE_STATUS] = {
-        .name = "status",
-        .uses_canvas = true,
-        .is_keylog = false,
-        .keylog_style = 0,
-        .draw_canvas = draw_status_profile_canvas,
-        .on_enter = NULL,
-        .on_leave = NULL,
-    },
-    [SCREEN_PROFILE_ANIMATION] = {
-        .name = "animation",
-        .uses_canvas = false,
-        .is_keylog = false,
-        .keylog_style = 0,
-        .draw_canvas = NULL,
-        .on_enter = anim_profile_on_enter,
-        .on_leave = anim_profile_on_leave,
-    },
-
-    /* --- Keypress Wall Showcase (delete unwanted entries here & in screen.h) --- */
-    [SCREEN_PROFILE_KEYLOG_6X8] = KEYLOG_PROFILE_ENTRY("kl_6x8", KEYLOG_STYLE_6X8),
-    [SCREEN_PROFILE_KEYLOG_8X8] = KEYLOG_PROFILE_ENTRY("kl_8x8", KEYLOG_STYLE_8X8),
-    [SCREEN_PROFILE_KEYLOG_6X8_SYM] = KEYLOG_PROFILE_ENTRY("kl_6x8_sym", KEYLOG_STYLE_6X8_SYM),
-    [SCREEN_PROFILE_KEYLOG_6X12_SYM] = KEYLOG_PROFILE_ENTRY("kl_6x12_sym", KEYLOG_STYLE_6X12_SYM),
-    /* --- End Keypress Wall Showcase --- */
-
-    /* --- 1-Bit Canvas Showcase (8 styles, shared buffer) --- */
-    [SCREEN_PROFILE_CANVAS_BADGES] = KEYLOG_PROFILE_ENTRY("cv_badges", KEYLOG_STYLE_CANVAS_BADGES),
-    [SCREEN_PROFILE_CANVAS_RECEDE] = KEYLOG_PROFILE_ENTRY("cv_recede", KEYLOG_STYLE_CANVAS_RECEDE),
-    [SCREEN_PROFILE_CANVAS_CAD_HERO] =
-        KEYLOG_PROFILE_ENTRY("cv_cad_hero", KEYLOG_STYLE_CANVAS_CAD_HERO),
-    [SCREEN_PROFILE_CANVAS_CADENCE] =
-        KEYLOG_PROFILE_ENTRY("cv_cadence", KEYLOG_STYLE_CANVAS_CADENCE),
-    [SCREEN_PROFILE_CANVAS_RECEIPT] =
-        KEYLOG_PROFILE_ENTRY("cv_receipt", KEYLOG_STYLE_CANVAS_RECEIPT),
-    [SCREEN_PROFILE_CANVAS_CRAWL] = KEYLOG_PROFILE_ENTRY("cv_crawl", KEYLOG_STYLE_CANVAS_CRAWL),
-    [SCREEN_PROFILE_CANVAS_DANCING_BABY] =
-        KEYLOG_PROFILE_ENTRY("cv_baby", KEYLOG_STYLE_CANVAS_DANCING_BABY),
-    [SCREEN_PROFILE_BRAWL] = KEYLOG_PROFILE_ENTRY("brawl", KEYLOG_STYLE_CANVAS_BRAWL),
-    /* --- End 1-Bit Canvas Showcase --- */
-
-    [SCREEN_PROFILE_PORTRAIT] = {
-        .name = "portrait",
-        .uses_canvas = false,
-        .is_keylog = false,
-        .keylog_style = 0,
-        .draw_canvas = NULL,
-        .on_enter = portrait_profile_on_enter,
-        .on_leave = portrait_profile_on_leave,
-    },
+    SCREEN_PROFILES_TABLE
 };
 
+#ifdef SCREEN_HAS_GIF
+static bool is_active_profile_gif(void) {
+    return (active_profile < SCREEN_PROFILE_COUNT) && screen_profiles[active_profile].is_gif;
+}
+#endif
+
 static void sync_cycle_timer_state(void) {
-#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+#if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
     if (anim_cycle_timer == NULL) {
         return;
     }
-    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_animation_playback_paused() &&
+    if (is_active_profile_gif() && !is_animation_playback_paused() &&
         !is_sleep_screen_active()) {
         lv_timer_resume(anim_cycle_timer);
     } else {
@@ -262,8 +290,17 @@ static void draw_canvas_for_widget(struct zmk_widget_screen *widget) {
 }
 
 static void hide_all_non_canvas_widgets(struct zmk_widget_screen *widget) {
+#if !defined(SCREEN_HAS_GIF) && !defined(SCREEN_HAS_KEYLOG) && !defined(SCREEN_HAS_PORTRAIT)
+    ARG_UNUSED(widget);
+#endif
+#ifdef SCREEN_HAS_GIF
     anim_profile_on_leave(widget);
+#endif
+#ifdef SCREEN_HAS_KEYLOG
     keylog_profile_on_leave(widget);
+#elif defined(SCREEN_HAS_PORTRAIT)
+    portrait_profile_on_leave(widget);
+#endif
 }
 
 static void apply_active_profile_to_widget(struct zmk_widget_screen *widget) {
@@ -283,12 +320,13 @@ static void apply_active_profile_to_widget(struct zmk_widget_screen *widget) {
     } else {
         lv_obj_add_flag(widget->canvas, LV_OBJ_FLAG_HIDDEN);
         if (ops->on_enter != NULL) {
-            ops->on_enter(widget, ops->keylog_style);
+            ops->on_enter(widget, ops->param);
         }
     }
 }
 
 void next_custom_animation(void) {
+#ifdef SCREEN_HAS_GIF
     active_anim_idx = (active_anim_idx + 1U) % CUSTOM_ANIM_COUNT;
 #if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
     last_anim_cycle_ms = k_uptime_get();
@@ -301,12 +339,13 @@ void next_custom_animation(void) {
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
         configure_widget_animation(widget);
     }
+#endif
 }
 
-#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+#if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
 static void anim_cycle_timer_cb(lv_timer_t *timer) {
     ARG_UNUSED(timer);
-    if (active_profile == SCREEN_PROFILE_ANIMATION && !is_animation_playback_paused() &&
+    if (is_active_profile_gif() && !is_animation_playback_paused() &&
         !is_sleep_screen_active()) {
         next_custom_animation();
     }
@@ -320,25 +359,10 @@ static void cycle_screen_work_cb(struct k_work *work) {
         return;
     }
 
-    /*
-     * Unified cycle order (15 profiles total):
-     *   Profile 0 (Status HUD) -> Profile 1 (GIF 0..N-1)
-     *   -> 4 Keypress Wall profiles -> 8 1-Bit Canvas profiles
-     *   -> Portrait Status -> Profile 0 (Status HUD).
-     */
-    if (active_profile == SCREEN_PROFILE_ANIMATION &&
-        (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {
-        next_custom_animation();
-        return;
-    }
-
-    if (active_profile == SCREEN_PROFILE_ANIMATION) {
-        active_anim_idx = 0;
-    }
-
+    /* Cycle strictly in the exact order defined by screens.json active_cycle. */
     active_profile = (active_profile + 1U) % SCREEN_PROFILE_COUNT;
-#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
-    if (active_profile == SCREEN_PROFILE_ANIMATION) {
+#if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+    if (is_active_profile_gif()) {
         last_anim_cycle_ms = k_uptime_get();
         if (anim_cycle_timer != NULL) {
             lv_timer_reset(anim_cycle_timer);
@@ -361,6 +385,7 @@ void nice_view_gem_next_screen_request(void) {
     }
 }
 
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
 static void toggle_theme_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
 
@@ -370,15 +395,18 @@ static void toggle_theme_work_cb(struct k_work *work) {
 
     theme_dark = !theme_dark;
 
-    /* Apply theme_dark to typing/keylog profiles and PORTRAIT; leave Status/Animation untouched. */
-    if (active_profile == SCREEN_PROFILE_PORTRAIT) {
+    /* Apply theme_dark to typing/keylog profiles and PORTRAIT; leave Status/GIFs untouched. */
+#ifdef SCREEN_HAS_PORTRAIT
+    if (screen_profiles[active_profile].is_portrait) {
         struct zmk_widget_screen *widget;
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
             keylog_widget_set_portrait_theme(&widget->keylog, &widget->state, theme_dark, true);
         }
         return;
     }
+#endif
 
+#ifdef SCREEN_HAS_KEYLOG
     if (!screen_profiles[active_profile].is_keylog) {
         return;
     }
@@ -387,16 +415,21 @@ static void toggle_theme_work_cb(struct k_work *work) {
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
         keylog_widget_set_theme(&widget->keylog, theme_dark, true);
     }
+#endif
 }
 
 K_WORK_DEFINE(toggle_theme_work, toggle_theme_work_cb);
+#endif /* SCREEN_HAS_KEYLOG_WIDGET */
 
 void nice_view_gem_toggle_theme_request(void) {
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
     if (zmk_display_is_initialized()) {
         k_work_submit_to_queue(zmk_display_work_q(), &toggle_theme_work);
     }
+#endif
 }
 
+#ifdef SCREEN_HAS_KEYLOG
 /**
  * Keylog live refresh dispatch (event-driven only; zero blinking timer)
  **/
@@ -418,6 +451,7 @@ static void on_keylog_history_updated(void) {
         k_work_submit_to_queue(zmk_display_work_q(), &keylog_refresh_work);
     }
 }
+#endif /* SCREEN_HAS_KEYLOG */
 
 /**
  * Battery status (Central / Left)
@@ -428,10 +462,12 @@ static void set_battery_status(struct zmk_widget_screen *widget,
     widget->state.charging = state.usb_present;
 #endif
     widget->state.battery = state.level;
-    if (active_profile == SCREEN_PROFILE_PORTRAIT && !is_sleep_screen_active()) {
+#ifdef SCREEN_HAS_PORTRAIT
+    if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
         return;
     }
+#endif
     draw_canvas_for_widget(widget);
 }
 
@@ -472,10 +508,12 @@ static void set_battery_peripheral_status(struct zmk_widget_screen *widget,
     zmk_split_central_get_peripheral_battery_level(0, &level);
 
     widget->state.battery_p = level;
-    if (active_profile == SCREEN_PROFILE_PORTRAIT && !is_sleep_screen_active()) {
+#ifdef SCREEN_HAS_PORTRAIT
+    if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
         return;
     }
+#endif
     draw_canvas_for_widget(widget);
 }
 
@@ -506,8 +544,9 @@ ZMK_DISPLAY_WIDGET_LISTENER(widget_battery_peripheral_status,
 
 ZMK_SUBSCRIPTION(widget_battery_peripheral_status, zmk_peripheral_battery_state_changed);
 
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
 /**
- * Layer status (also auto-pauses GIF playback while Mouse layer is active)
+ * Layer status (also auto-pauses GIF/animation playback while Mouse layer is active)
  **/
 static void sync_mouse_layer_pause_state(bool mouse_active) {
     if (is_mouse_layer_active == mouse_active) {
@@ -518,19 +557,23 @@ static void sync_mouse_layer_pause_state(bool mouse_active) {
 
     struct zmk_widget_screen *widget;
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+#ifdef SCREEN_HAS_GIF
         if (widget->anim_obj != NULL) {
             if (paused) {
                 lv_anim_del(widget->anim_obj, NULL);
-            } else if (active_profile == SCREEN_PROFILE_ANIMATION &&
-                       !is_sleep_screen_active() &&
+            } else if (is_active_profile_gif() && !is_sleep_screen_active() &&
                        custom_anims[active_anim_idx].frame_count > 1) {
                 lv_animimg_start(widget->anim_obj);
             }
         }
+#endif
+#ifdef SCREEN_HAS_KEYLOG
         keylog_widget_set_paused(&widget->keylog, paused);
+#endif
     }
     sync_cycle_timer_state();
 }
+#endif
 
 static void set_layer_status(struct zmk_widget_screen *widget, struct layer_status_state state) {
     ARG_UNUSED(state);
@@ -539,7 +582,9 @@ static void set_layer_status(struct zmk_widget_screen *widget, struct layer_stat
 }
 
 static void layer_status_update_cb(struct layer_status_state state) {
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
     sync_mouse_layer_pause_state(zmk_keymap_layer_active(MOUSE_LAYER_INDEX));
+#endif
 
     struct zmk_widget_screen *widget;
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) { set_layer_status(widget, state); }
@@ -567,10 +612,12 @@ static void set_output_status(struct zmk_widget_screen *widget,
     widget->state.active_profile_connected = state->active_profile_connected;
     widget->state.active_profile_bonded = state->active_profile_bonded;
 
-    if (active_profile == SCREEN_PROFILE_PORTRAIT && !is_sleep_screen_active()) {
+#ifdef SCREEN_HAS_PORTRAIT
+    if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
         return;
     }
+#endif
     draw_canvas_for_widget(widget);
 }
 
@@ -611,25 +658,37 @@ static void activity_display_work_cb(struct k_work *work) {
     struct zmk_widget_screen *widget;
 
     if (state == ZMK_ACTIVITY_IDLE) {
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
         is_anim_paused = true;
+#endif
+#ifdef SCREEN_HAS_KEYLOG
         keylog_history_clear();
+#endif
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+#ifdef SCREEN_HAS_GIF
             if (widget->anim_obj != NULL) {
                 lv_anim_del(widget->anim_obj, NULL);
             }
+#endif
+#ifdef SCREEN_HAS_KEYLOG
             if (screen_profiles[active_profile].is_keylog) {
                 keylog_widget_set_paused(&widget->keylog, true);
                 keylog_widget_refresh(&widget->keylog);
             }
+#endif
         }
+#endif
         sync_cycle_timer_state();
     } else if (state == ZMK_ACTIVITY_ACTIVE) {
         bool was_sleeping = is_sleep_screen_active();
         set_sleep_screen_active(false);
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
         is_anim_paused = false;
+#endif
 
-#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
-        if (active_profile == SCREEN_PROFILE_ANIMATION &&
+#if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+        if (is_active_profile_gif() &&
             (k_uptime_get() - last_anim_cycle_ms) >=
                 ((int64_t)CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC * 1000LL)) {
             next_custom_animation();
@@ -637,12 +696,15 @@ static void activity_display_work_cb(struct k_work *work) {
 #endif
 
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+#ifdef SCREEN_HAS_KEYLOG
             keylog_widget_set_paused(&widget->keylog, is_animation_playback_paused());
+#endif
             if (was_sleeping) {
                 apply_active_profile_to_widget(widget);
-            } else if (active_profile == SCREEN_PROFILE_ANIMATION &&
-                       !is_animation_playback_paused()) {
+#ifdef SCREEN_HAS_GIF
+            } else if (is_active_profile_gif() && !is_animation_playback_paused()) {
                 configure_widget_animation(widget);
+#endif
             }
         }
         sync_cycle_timer_state();
@@ -667,8 +729,12 @@ static int display_activity_event_handler(const zmk_event_t *eh) {
         break;
 
     case ZMK_ACTIVITY_SLEEP: {
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
         is_anim_paused = true;
+#endif
+#ifdef SCREEN_HAS_KEYLOG
         keylog_history_clear();
+#endif
         set_sleep_screen_active(true);
         sync_cycle_timer_state();
 
@@ -690,7 +756,7 @@ static int display_activity_event_handler(const zmk_event_t *eh) {
 ZMK_LISTENER(nice_view_gem_display, display_activity_event_handler);
 ZMK_SUBSCRIPTION(nice_view_gem_display, zmk_activity_state_changed);
 
-#if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
+#if defined(SCREEN_HAS_STATUS) && defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
 /**
  * WPM chart status
  **/
@@ -734,13 +800,21 @@ int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
     lv_canvas_set_buffer(widget->canvas, widget->cbuf, SCREEN_WIDTH, SCREEN_HEIGHT,
                          LV_IMG_CF_TRUE_COLOR);
 
+#ifdef SCREEN_HAS_GIF
     widget->anim_obj = lv_animimg_create(widget->obj);
     lv_obj_set_style_pad_all(widget->anim_obj, 0, LV_PART_MAIN);
     lv_obj_set_style_border_width(widget->anim_obj, 0, LV_PART_MAIN);
     configure_widget_animation(widget);
+#else
+    widget->anim_obj = NULL;
+#endif
 
+#ifdef SCREEN_HAS_KEYLOG_WIDGET
     keylog_widget_init(&widget->keylog, widget->obj);
+#endif
+#ifdef SCREEN_HAS_KEYLOG
     keylog_set_notify_cb(on_keylog_history_updated);
+#endif
 
     sys_slist_append(&widgets, &widget->node);
 
@@ -749,11 +823,11 @@ int zmk_widget_screen_init(struct zmk_widget_screen *widget, lv_obj_t *parent) {
     widget_layer_status_init();
     widget_output_status_init();
 
-#if defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
+#if defined(SCREEN_HAS_STATUS) && defined(CONFIG_TOUCAN_STATUS_SCREEN) && CONFIG_TOUCAN_STATUS_SCREEN == 2
     widget_chart_status_init();
 #endif
 
-#if (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
+#if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
     if (anim_cycle_timer == NULL) {
         last_anim_cycle_ms = k_uptime_get();
         anim_cycle_timer = lv_timer_create(

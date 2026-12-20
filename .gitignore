@@ -1,4 +1,4 @@
-animations/previews/
+library/previews/
 __pycache__/
 *.pyc
 keymap/

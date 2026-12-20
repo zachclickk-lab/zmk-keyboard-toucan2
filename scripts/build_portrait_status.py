@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Convert animations/portrait_status.png into a 144x168 1-bit Sharp MIP C bitmap
+Convert library/portraits/portrait_status.png into a 144x168 1-bit Sharp MIP C bitmap
 for the custom PORTRAIT status profile, with programmatic overlay coordinates
 for split battery readouts (centered on each nipple/chest center) and a 5-node
 Bluetooth halo arc above the wig.
@@ -8,7 +8,7 @@ Bluetooth halo arc above the wig.
 Outputs:
   - boards/shields/nice_view_gem/assets/portrait_status.h
   - boards/shields/nice_view_gem/assets/portrait_status.c
-  - animations/previews/portrait_status_preview.png (4x upscaled verification preview)
+  - library/previews/portrait_status_preview.png (4x upscaled verification preview)
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SRC_PATH = REPO_ROOT / "animations" / "portrait_status.png"
-PREVIEW_DIR = REPO_ROOT / "animations" / "previews"
+SRC_PATH = REPO_ROOT / "library" / "portraits" / "portrait_status.png"
+PREVIEW_DIR = REPO_ROOT / "library" / "previews"
 PREVIEW_PATH = PREVIEW_DIR / "portrait_status_preview.png"
 ASSETS_DIR = REPO_ROOT / "boards" / "shields" / "nice_view_gem" / "assets"
 OUT_H = ASSETS_DIR / "portrait_status.h"
@@ -33,7 +33,7 @@ STRIDE = SCREEN_W // 8  # 18 bytes/row
 FRAME_BYTES = STRIDE * SCREEN_H  # 3024 bytes
 PREVIEW_SCALE = 4
 
-# Measured landmarks on the 863x1152 source cutout (animations/portrait_status.png):
+# Measured landmarks on the 863x1152 source cutout (library/portraits/portrait_status.png):
 #   - Main wig crown top: y ~ 192, horizontal center x ~ 550 (stray hairs up to y ~ 175)
 #   - Viewer's-left nipple/chest center: (252, 686)
 #   - Viewer's-right nipple/chest center: (486, 742)
