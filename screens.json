@@ -2,12 +2,9 @@
   "active_cycle": [
     "status",
     "baby_gif",
-    "keylog_6x8",
-    "keylog_8x8",
     "keylog_6x8_sym",
     "keylog_6x12_sym",
     "badges",
-    "recede",
     "cad_hero",
     "cadence",
     "receipt",
@@ -26,7 +23,7 @@
     "baby_gif": {
       "type": "gif",
       "description": "Full-screen 144x168 1-bit Atkinson-dithered animated GIF (per-GIF crop/contrast/invert in library/gifs/config.json).",
-      "toast_label": "",
+      "toast_label": "Get 'em",
       "source": "library/gifs/20260423_123154.gif"
     },
     "keylog_6x8": {

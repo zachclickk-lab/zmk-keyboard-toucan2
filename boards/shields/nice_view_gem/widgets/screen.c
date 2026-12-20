@@ -578,6 +578,12 @@ static void sync_mouse_layer_pause_state(bool mouse_active) {
 static void set_layer_status(struct zmk_widget_screen *widget, struct layer_status_state state) {
     ARG_UNUSED(state);
     widget->state.layer_index = zmk_keymap_highest_layer_active();
+#ifdef SCREEN_HAS_PORTRAIT
+    if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
+        keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
+        return;
+    }
+#endif
     draw_canvas_for_widget(widget);
 }
 
