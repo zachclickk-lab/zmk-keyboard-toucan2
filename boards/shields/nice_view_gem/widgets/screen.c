@@ -44,6 +44,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #endif
 
 #include "screen.h"
+#ifdef SCREEN_HAS_PROCEDURAL
+#include "procedural.h"
+#endif
 #ifdef SCREEN_HAS_GIF
 #include "../assets/custom_animations.h"
 #endif
@@ -51,7 +54,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
 
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
 #define MOUSE_LAYER_INDEX         4U   /* Layer 4 (MOUSE / "MOU") in config/toucan.keymap */
 #endif
 #ifdef SCREEN_HAS_GIF
@@ -66,15 +69,15 @@ static uint8_t active_profile =
 #ifdef SCREEN_HAS_GIF
 static uint8_t active_anim_idx = 0;
 #endif
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
 static bool is_anim_paused = false;
 static bool is_mouse_layer_active = false;
 #endif
 #ifdef SCREEN_HAS_KEYLOG_WIDGET
-static bool theme_dark = false; /* Runtime theme for typing/portrait profiles; resets to Light on boot */
+static bool theme_dark = false; /* Runtime theme for typing/portrait/procedural profiles; resets on boot */
 #endif
 
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
 static bool is_animation_playback_paused(void) {
     return is_anim_paused || is_mouse_layer_active;
 }
@@ -95,11 +98,13 @@ static int64_t last_anim_cycle_ms = 0;
  **/
 struct screen_profile_ops {
     const char *name;
+    const char *toast_text;
     bool uses_canvas;
     bool is_gif;
     bool is_keylog;
     bool is_portrait;
-    uint8_t param; /* anim_idx for GIF profiles, keylog_style for keylog profiles */
+    bool is_procedural;
+    uint8_t param; /* anim_idx for GIF, keylog_style for keylog, proc_mode for procedural */
     void (*draw_canvas)(lv_obj_t *canvas, const struct status_state *state);
     void (*on_enter)(struct zmk_widget_screen *widget, uint8_t param);
     void (*on_leave)(struct zmk_widget_screen *widget);
@@ -235,12 +240,42 @@ static void portrait_profile_on_leave(struct zmk_widget_screen *widget) {
         .is_gif = false,                                                                           \
         .is_keylog = false,                                                                        \
         .is_portrait = true,                                                                       \
+        .is_procedural = false,                                                                    \
         .param = 0U,                                                                               \
         .draw_canvas = NULL,                                                                       \
         .on_enter = portrait_profile_on_enter,                                                     \
         .on_leave = portrait_profile_on_leave,                                                     \
     }
 #endif /* SCREEN_HAS_PORTRAIT */
+
+#ifdef SCREEN_HAS_PROCEDURAL
+static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT];
+
+static void procedural_profile_on_enter(struct zmk_widget_screen *widget, uint8_t mode_id) {
+    const char *toast = screen_profiles[active_profile].toast_text;
+    keylog_widget_enter_procedural(&widget->keylog, mode_id, &widget->state, theme_dark,
+                                   is_animation_playback_paused(), toast);
+}
+
+static void procedural_profile_on_leave(struct zmk_widget_screen *widget) {
+    keylog_widget_leave_procedural(&widget->keylog);
+}
+
+#define PROCEDURAL_PROFILE_ENTRY(_name, _mode_id, _toast)                                          \
+    {                                                                                              \
+        .name = (_name),                                                                           \
+        .toast_text = (_toast),                                                                    \
+        .uses_canvas = false,                                                                      \
+        .is_gif = false,                                                                           \
+        .is_keylog = false,                                                                        \
+        .is_portrait = false,                                                                      \
+        .is_procedural = true,                                                                     \
+        .param = (uint8_t)(_mode_id),                                                              \
+        .draw_canvas = NULL,                                                                       \
+        .on_enter = procedural_profile_on_enter,                                                   \
+        .on_leave = procedural_profile_on_leave,                                                   \
+    }
+#endif /* SCREEN_HAS_PROCEDURAL */
 
 static const struct screen_profile_ops screen_profiles[SCREEN_PROFILE_COUNT] = {
     SCREEN_PROFILES_TABLE
@@ -287,13 +322,16 @@ static void draw_canvas_for_widget(struct zmk_widget_screen *widget) {
 }
 
 static void hide_all_non_canvas_widgets(struct zmk_widget_screen *widget) {
-#if !defined(SCREEN_HAS_GIF) && !defined(SCREEN_HAS_KEYLOG) && !defined(SCREEN_HAS_PORTRAIT)
+#if !defined(SCREEN_HAS_GIF) && !defined(SCREEN_HAS_KEYLOG) && !defined(SCREEN_HAS_PORTRAIT) &&    \
+    !defined(SCREEN_HAS_PROCEDURAL)
     ARG_UNUSED(widget);
 #endif
 #ifdef SCREEN_HAS_GIF
     anim_profile_on_leave(widget);
 #endif
-#ifdef SCREEN_HAS_KEYLOG
+#ifdef SCREEN_HAS_PROCEDURAL
+    procedural_profile_on_leave(widget);
+#elif defined(SCREEN_HAS_KEYLOG)
     keylog_profile_on_leave(widget);
 #elif defined(SCREEN_HAS_PORTRAIT)
     portrait_profile_on_leave(widget);
@@ -390,6 +428,24 @@ static void toggle_theme_work_cb(struct k_work *work) {
         return;
     }
 
+#ifdef SCREEN_HAS_PROCEDURAL
+    if (screen_profiles[active_profile].is_procedural) {
+        bool next_dark = !theme_dark;
+        bool toggled = false;
+        struct zmk_widget_screen *widget;
+        SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
+            if (keylog_widget_toggle_procedural_theme(&widget->keylog, next_dark, true)) {
+                toggled = true;
+            }
+        }
+        /* Only flip global theme_dark if the mode didn't repurpose &toggle_theme (falling_sand). */
+        if (toggled) {
+            theme_dark = next_dark;
+        }
+        return;
+    }
+#endif
+
     theme_dark = !theme_dark;
 
     /* Apply theme_dark to typing/keylog profiles and PORTRAIT; leave Status/GIFs untouched. */
@@ -459,6 +515,12 @@ static void set_battery_status(struct zmk_widget_screen *widget,
     widget->state.charging = state.usb_present;
 #endif
     widget->state.battery = state.level;
+#ifdef SCREEN_HAS_PROCEDURAL
+    if (screen_profiles[active_profile].is_procedural && !is_sleep_screen_active()) {
+        procedural_on_status_changed(&widget->state);
+        return;
+    }
+#endif
 #ifdef SCREEN_HAS_PORTRAIT
     if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
@@ -505,6 +567,12 @@ static void set_battery_peripheral_status(struct zmk_widget_screen *widget,
     zmk_split_central_get_peripheral_battery_level(0, &level);
 
     widget->state.battery_p = level;
+#ifdef SCREEN_HAS_PROCEDURAL
+    if (screen_profiles[active_profile].is_procedural && !is_sleep_screen_active()) {
+        procedural_on_status_changed(&widget->state);
+        return;
+    }
+#endif
 #ifdef SCREEN_HAS_PORTRAIT
     if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
@@ -541,9 +609,9 @@ ZMK_DISPLAY_WIDGET_LISTENER(widget_battery_peripheral_status,
 
 ZMK_SUBSCRIPTION(widget_battery_peripheral_status, zmk_peripheral_battery_state_changed);
 
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
 /**
- * Layer status (also auto-pauses GIF/animation playback while Mouse layer is active)
+ * Layer status (also auto-pauses GIF/animation/procedural timers while Mouse layer is active)
  **/
 static void sync_mouse_layer_pause_state(bool mouse_active) {
     if (is_mouse_layer_active == mouse_active) {
@@ -568,6 +636,9 @@ static void sync_mouse_layer_pause_state(bool mouse_active) {
         keylog_widget_set_paused(&widget->keylog, paused);
 #endif
     }
+#ifdef SCREEN_HAS_PROCEDURAL
+    procedural_set_paused(paused);
+#endif
     sync_cycle_timer_state();
 }
 #endif
@@ -575,6 +646,12 @@ static void sync_mouse_layer_pause_state(bool mouse_active) {
 static void set_layer_status(struct zmk_widget_screen *widget, struct layer_status_state state) {
     ARG_UNUSED(state);
     widget->state.layer_index = zmk_keymap_highest_layer_active();
+#ifdef SCREEN_HAS_PROCEDURAL
+    if (screen_profiles[active_profile].is_procedural && !is_sleep_screen_active()) {
+        procedural_on_layer_changed(&widget->state);
+        return;
+    }
+#endif
 #ifdef SCREEN_HAS_PORTRAIT
     if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
@@ -585,7 +662,7 @@ static void set_layer_status(struct zmk_widget_screen *widget, struct layer_stat
 }
 
 static void layer_status_update_cb(struct layer_status_state state) {
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
     sync_mouse_layer_pause_state(zmk_keymap_layer_active(MOUSE_LAYER_INDEX));
 #endif
 
@@ -615,6 +692,12 @@ static void set_output_status(struct zmk_widget_screen *widget,
     widget->state.active_profile_connected = state->active_profile_connected;
     widget->state.active_profile_bonded = state->active_profile_bonded;
 
+#ifdef SCREEN_HAS_PROCEDURAL
+    if (screen_profiles[active_profile].is_procedural && !is_sleep_screen_active()) {
+        procedural_on_status_changed(&widget->state);
+        return;
+    }
+#endif
 #ifdef SCREEN_HAS_PORTRAIT
     if (screen_profiles[active_profile].is_portrait && !is_sleep_screen_active()) {
         keylog_widget_refresh_portrait(&widget->keylog, &widget->state);
@@ -661,11 +744,14 @@ static void activity_display_work_cb(struct k_work *work) {
     struct zmk_widget_screen *widget;
 
     if (state == ZMK_ACTIVITY_IDLE) {
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
         is_anim_paused = true;
 #endif
 #ifdef SCREEN_HAS_KEYLOG
         keylog_history_clear();
+#endif
+#ifdef SCREEN_HAS_PROCEDURAL
+        procedural_set_paused(true);
 #endif
 #if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
         SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
@@ -686,8 +772,11 @@ static void activity_display_work_cb(struct k_work *work) {
     } else if (state == ZMK_ACTIVITY_ACTIVE) {
         bool was_sleeping = is_sleep_screen_active();
         set_sleep_screen_active(false);
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
         is_anim_paused = false;
+#endif
+#ifdef SCREEN_HAS_PROCEDURAL
+        procedural_set_paused(is_animation_playback_paused());
 #endif
 
 #if defined(SCREEN_HAS_GIF) && (CONFIG_NICE_VIEW_GEM_ANIM_CYCLE_SEC > 0) && (CUSTOM_ANIM_COUNT > 1)
@@ -732,8 +821,11 @@ static int display_activity_event_handler(const zmk_event_t *eh) {
         break;
 
     case ZMK_ACTIVITY_SLEEP: {
-#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG) || defined(SCREEN_HAS_PROCEDURAL)
         is_anim_paused = true;
+#endif
+#ifdef SCREEN_HAS_PROCEDURAL
+        procedural_set_paused(true);
 #endif
 #ifdef SCREEN_HAS_KEYLOG
         keylog_history_clear();

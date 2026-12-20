@@ -27,6 +27,9 @@
 #ifdef SCREEN_HAS_SHARED_CANVAS
 #include "keylog_canvas.h"
 #endif
+#ifdef SCREEN_HAS_PROCEDURAL
+#include "procedural.h"
+#endif
 #include "util.h"
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -1056,8 +1059,8 @@ void keylog_widget_set_paused(struct keylog_widget *kw, bool paused) {
 }
 #endif /* SCREEN_HAS_KEYLOG */
 
-#ifdef SCREEN_HAS_PORTRAIT
-static void apply_portrait_visuals(struct keylog_widget *kw, bool dark_mode) {
+#if defined(SCREEN_HAS_PORTRAIT) || defined(SCREEN_HAS_PROCEDURAL)
+static void apply_shared_canvas_visuals(struct keylog_widget *kw, bool dark_mode) {
     lv_color_t bg = dark_mode ? lv_color_black() : lv_color_white();
     lv_color_t fg = dark_mode ? lv_color_white() : lv_color_black();
 
@@ -1079,7 +1082,9 @@ static void apply_portrait_visuals(struct keylog_widget *kw, bool dark_mode) {
     lv_obj_set_style_border_width(kw->toast_lbl, 1, LV_PART_MAIN);
     lv_obj_set_style_border_opa(kw->toast_lbl, LV_OPA_COVER, LV_PART_MAIN);
 }
+#endif /* SCREEN_HAS_PORTRAIT || SCREEN_HAS_PROCEDURAL */
 
+#ifdef SCREEN_HAS_PORTRAIT
 void keylog_widget_enter_portrait(struct keylog_widget *kw, const struct status_state *state,
                                   bool dark_mode) {
     if (kw == NULL || kw->container == NULL || state == NULL) {
@@ -1101,7 +1106,7 @@ void keylog_widget_enter_portrait(struct keylog_widget *kw, const struct status_
 #endif
     kw->dark_mode = dark_mode;
     kw->visible = true;
-    apply_portrait_visuals(kw, dark_mode);
+    apply_shared_canvas_visuals(kw, dark_mode);
     lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
     keylog_canvas_render_portrait(kw->canvas, state, kw->dark_mode);
     show_toast(kw, SCREEN_TOAST_PORTRAIT);
@@ -1120,12 +1125,68 @@ void keylog_widget_set_portrait_theme(struct keylog_widget *kw, const struct sta
         return;
     }
     kw->dark_mode = dark_mode;
-    apply_portrait_visuals(kw, dark_mode);
+    apply_shared_canvas_visuals(kw, dark_mode);
     keylog_canvas_render_portrait(kw->canvas, state, kw->dark_mode);
     if (show_theme_toast) {
         show_toast(kw, dark_mode ? "DARK" : "LIGHT");
     }
 }
 #endif /* SCREEN_HAS_PORTRAIT */
+
+#ifdef SCREEN_HAS_PROCEDURAL
+void keylog_widget_enter_procedural(struct keylog_widget *kw, uint8_t mode_id,
+                                    const struct status_state *state, bool dark_mode, bool paused,
+                                    const char *toast_text) {
+    if (kw == NULL || kw->container == NULL || state == NULL) {
+        return;
+    }
+
+#ifdef SCREEN_ENABLE_BRAWL
+    k_work_cancel_delayable(&brawl_idle_work);
+    active_brawl_widget = NULL;
+    keylog_canvas_brawl_set_active(false);
+#endif
+#ifdef SCREEN_ENABLE_DANCING_BABY
+    stop_baby_timer(kw);
+    keylog_canvas_baby_set_active(false);
+#endif
+#ifdef SCREEN_HAS_KEYLOG
+    kw->style = KEYLOG_STYLE_COUNT;
+#endif
+
+    bool effective_dark = (mode_id == (uint8_t)PROC_MODE_FALLING_SAND) ? true : dark_mode;
+    kw->dark_mode = dark_mode;
+    kw->visible = true;
+    apply_shared_canvas_visuals(kw, effective_dark);
+    lv_obj_clear_flag(kw->container, LV_OBJ_FLAG_HIDDEN);
+    procedural_enter(kw->canvas, (enum procedural_mode_id)mode_id, state, dark_mode, paused);
+    if (toast_text != NULL && toast_text[0] != '\0') {
+        show_toast(kw, toast_text);
+    }
+}
+
+void keylog_widget_leave_procedural(struct keylog_widget *kw) {
+    procedural_leave();
+    keylog_widget_leave(kw);
+}
+
+bool keylog_widget_toggle_procedural_theme(struct keylog_widget *kw, bool dark_mode,
+                                           bool show_theme_toast) {
+    if (kw == NULL || kw->container == NULL || !kw->visible) {
+        return false;
+    }
+    bool toggled = procedural_handle_toggle_theme(dark_mode);
+    if (!toggled) {
+        /* Active mode (e.g., falling_sand) repurposed &toggle_theme as wind-gust clear. */
+        return false;
+    }
+    kw->dark_mode = dark_mode;
+    apply_shared_canvas_visuals(kw, dark_mode);
+    if (show_theme_toast) {
+        show_toast(kw, dark_mode ? "DARK" : "LIGHT");
+    }
+    return true;
+}
+#endif /* SCREEN_HAS_PROCEDURAL */
 
 #endif /* SCREEN_HAS_KEYLOG_WIDGET */

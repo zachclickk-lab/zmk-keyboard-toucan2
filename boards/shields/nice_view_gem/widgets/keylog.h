@@ -112,3 +112,13 @@ void keylog_widget_refresh_portrait(struct keylog_widget *kw, const struct statu
 void keylog_widget_set_portrait_theme(struct keylog_widget *kw, const struct status_state *state,
                                       bool dark_mode, bool show_toast);
 #endif /* SCREEN_HAS_PORTRAIT */
+
+#ifdef SCREEN_HAS_PROCEDURAL
+/* Procedural 1-bit mode container/canvas helpers (reuses shared 1-bit canvas & 1s toast). */
+void keylog_widget_enter_procedural(struct keylog_widget *kw, uint8_t mode_id,
+                                    const struct status_state *state, bool dark_mode, bool paused,
+                                    const char *toast_text);
+void keylog_widget_leave_procedural(struct keylog_widget *kw);
+bool keylog_widget_toggle_procedural_theme(struct keylog_widget *kw, bool dark_mode,
+                                           bool show_toast);
+#endif /* SCREEN_HAS_PROCEDURAL */

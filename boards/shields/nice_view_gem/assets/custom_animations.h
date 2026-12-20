@@ -13,7 +13,6 @@ struct custom_anim_entry {
 
 #define CUSTOM_ANIM_DEFAULT_WIDTH 144
 #define CUSTOM_ANIM_DEFAULT_HEIGHT 168
-#define CUSTOM_ANIM_COUNT 1
-#define CUSTOM_ANIM_HAS_GIFS 1
+#define CUSTOM_ANIM_COUNT 0
+#define CUSTOM_ANIM_HAS_GIFS 0
 
-extern const struct custom_anim_entry custom_anims[CUSTOM_ANIM_COUNT];

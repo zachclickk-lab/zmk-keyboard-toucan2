@@ -1,17 +1,13 @@
 {
   "active_cycle": [
     "status",
-    "baby_gif",
-    "keylog_6x8_sym",
-    "keylog_6x12_sym",
-    "badges",
-    "cad_hero",
-    "cadence",
     "receipt",
     "crawl",
-    "dancing_baby",
-    "brawl",
-    "portrait"
+    "portrait",
+    "seismograph",
+    "odometer_wpm",
+    "falling_sand",
+    "heatmap_36"
   ],
   "catalog": {
     "status": {
@@ -106,6 +102,30 @@
       "toast_label": "PORTRAIT",
       "source": "library/portraits/portrait_status.png",
       "module": "portrait"
+    },
+    "seismograph": {
+      "type": "procedural",
+      "description": "Live 1-bit scrolling keystroke seismograph (12 Hz active, auto-pauses after ~2s flat) with full layer badge and 5-dot BT indicator (Light/Dark).",
+      "toast_label": "SEISMO",
+      "module": "procedural"
+    },
+    "odometer_wpm": {
+      "type": "procedural",
+      "description": "6-digit mechanical session keystroke odometer with 3-frame roll animation + live WPM readout and 60s sparkline with Y-axis labels (Light/Dark).",
+      "toast_label": "ODOMETER",
+      "module": "procedural"
+    },
+    "falling_sand": {
+      "type": "procedural",
+      "description": "Fixed Light-mode 48x56 (3x3 px grain) falling sand cellular automaton mapped across 10 key columns; &toggle_theme triggers wind-gust clear.",
+      "toast_label": "SAND",
+      "module": "procedural"
+    },
+    "heatmap_36": {
+      "type": "procedural",
+      "description": "Stacked split 36-key Toucan 2 schematic with live key-down flash, 5-level Bayer dither heatmap, split battery badges, BT dots, and layer badge (Light/Dark).",
+      "toast_label": "HEATMAP",
+      "module": "procedural"
     }
   }
 }
