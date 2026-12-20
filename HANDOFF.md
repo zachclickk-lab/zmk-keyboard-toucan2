@@ -71,18 +71,22 @@ See [SCREENS_GUIDE.md](SCREENS_GUIDE.md) for adding new GIFs and optional `--che
 | 13 | `brawl` | `brawl` | `BRAWL` | `library/portraits/homestar_strongbad_ref.png` | Dynamic | 5 frames (`15,120 B` Flash), 400ms idle reset |
 | 14 | `portrait` | `portrait` | `PORTRAIT` | `library/portraits/portrait_status.png` | Dynamic | 1 frame (`3,024 B` Flash), split battery + 5-node BT halo |
 
-## 5. Additional Fix Included
+## 5. Additional Fixes Included
 - Fixed a stray bug in `boards/shields/nice_view_gem/widgets/keylog.c` (`keylog_widget_enter()`) introduced in `69fda61` where `kw->style = style;` was immediately overwritten with `kw->style = KEYLOG_STYLE_COUNT;`, preventing all 12 keylog/canvas/baby/brawl screens from rendering.
+- **Portrait Screen Fixes (`9057d41`):**
+  - **Chest Detailing Mismatch Root Cause & Fix:** Three issues caused the physical screen's chest to appear blank white compared to the preview: (1) `boards/shields/nice_view_gem/assets/portrait_status.c` was stale (not regenerated when `library/previews/portrait_status_preview.png` was updated in `4eeb1d0`); (2) `build_portrait_status.py`'s highlight roll-off washed out the white t-shirt's under-breast shadows to pure white before Atkinson dithering; and (3) `draw_portrait_battery_halo()` in `keylog_canvas.c` called `draw_circle_filled()` with large `r=16` / `r=19` white circles that erased the chest area underneath. Added `enhance_chest_contours()` to `scripts/build_portrait_status.py` so both `portrait_status.c` and `library/previews/portrait_status_preview.png` are generated from the exact same 144x168 pixel buffer, exported `LEFT_BATT_X/Y`, `RIGHT_BATT_X/Y`, and `portrait_bt_nodes` from `portrait_status.h`, removed `draw_circle_filled()`, and replaced the large circular clear with a tight **1px white halo hugging only the lit `5x10` battery digit pixels**.
+  - **Bluetooth Star Flare on All Active Profiles (`0..4`):** Updated `draw_portrait_bt_sparkle()` in `keylog_canvas.c` so any active BT profile (`i == active_profile_index`) always renders the full flared starburst (long vertical/horizontal rays + outer ring + diagonal flare ticks), using a filled core when connected and a hollow center pixel when advertising/unconnected. Inactive profiles remain hollow 4-point diamonds. Confirmed `widget_output_status` subscribes to `zmk_ble_active_profile_changed` and immediately redraws the portrait screen.
+  - **Layer Label `MOU` -> `MOUSE`:** Updated `portrait_layer_names[4]` in `keylog_canvas.c` (and `build_portrait_status.py`) from `"MOU"` to `"MOUSE"` and verified full clearance below `"ADJUST"` in both inactive (`3x5`) and active (`5x10`) states.
 
 ## 6. Memory Usage (`toucan_left rgbled_adapter nice_view_gem` + ZMK Studio)
-Last completed CI build prior to this refactor (`07c5f5e`, job `155921553185`):
-- **FLASH (last CI build `07c5f5e`):** `524,580 B` / `788 KB` (**`65.01%`**; est. ~`65.5%` with all 15 enabled including `portrait`)
-- **RAM (last CI build `07c5f5e`):** `135,922 B` / `256 KB` (**`51.85%`**)
-- **IDT_LIST:** `0 B` / `2 KB` (`0.00%`)
-*(Pending GitHub Actions build after pushing this refactor — `gh` CLI is not installed on this workstation.)*
+- **Last CI Build with Recorded Memory Log (`07c5f5e`, job `155921553185`):**
+  - **FLASH:** `524,580 B` / `788 KB` (**`65.01%`**)
+  - **RAM:** `135,922 B` / `256 KB` (**`51.85%`**)
+  - **IDT_LIST:** `0 B` / `2 KB` (`0.00%`)
+- **Latest Verified CI Build (`9057d41`, Run `#29` / `50586894369`, `toucan_left` job `156092088441`):** **Passed (`success`)**. `portrait_status_bitmap` remains `3,024 B` Flash and `keylog_canvas.c` net code/rodata decreased slightly (removed `draw_circle_filled()` and duplicate `portrait_sparkle_nodes`), so Flash/RAM stay essentially unchanged (~`65%` Flash / ~`52%` RAM; exact byte table is in GitHub Actions job `156092088441` logs, as `gh` CLI is not installed locally).
 
 ## 7. Git & Verification Status
 - **Branch:** `feat/keylog-showcase`
-- **Refactor Commit:** `b4850a1` (`refactor(display): reorganize screens into Library + Menu system with screens.json`, based on `7456929`)
-- **Local Verification (`SV-01`–`SV-07`):** Passed (`sync_screens.py`, `--check`, builder paths under `library/`, invalid `screens.json` rejection, 9 subset manifests, interleaved multi-GIF `anim_idx` assignment, balanced `#if/#ifdef/#endif` directives across all modified C/H files, zero-GIF 0 B Flash stub, zero stale `animations/` references).
-- **CI Status:** `gh` CLI is not installed locally. Public GitHub API shows `.github/workflows/build.yml` (`Build ZMK firmware`) is `active`, with `0` check-runs auto-enqueued for `b4850a1` (same as `69fda61` / `7456929`; last completed run remains `#50532358579` on `07c5f5e`). Trigger `Build ZMK firmware` via `workflow_dispatch` on `feat/keylog-showcase` to build `toucan_left` and record final Flash/RAM figures.
+- **Latest Code Commit:** `9057d41` (`fix(display): restore portrait chest contours, flare all active BT stars, and rename MOU to MOUSE`)
+- **CI Status:** GitHub Actions Run `#29` (`50586894369`) on `9057d41` completed with **`success`** across all jobs (`toucan_left`, `toucan_right`, `settings_reset`, and `Merge Output Artifacts`).
+- **Keymap Integrity:** `config/toucan.keymap` untouched. All portrait screen updates remain strictly event-driven (zero polling timers).
