@@ -83,6 +83,6 @@ Last completed CI build prior to this refactor (`07c5f5e`, job `155921553185`):
 
 ## 7. Git & Verification Status
 - **Branch:** `feat/keylog-showcase`
-- **Base Commit:** `7456929` (new refactor commit follows in `git log -n 1` after push)
+- **Refactor Commit:** `b4850a1` (`refactor(display): reorganize screens into Library + Menu system with screens.json`, based on `7456929`)
 - **Local Verification (`SV-01`–`SV-07`):** Passed (`sync_screens.py`, `--check`, builder paths under `library/`, invalid `screens.json` rejection, 9 subset manifests, interleaved multi-GIF `anim_idx` assignment, balanced `#if/#ifdef/#endif` directives across all modified C/H files, zero-GIF 0 B Flash stub, zero stale `animations/` references).
-- **CI Status:** `gh` CLI is not installed locally; see GitHub Actions for `toucan_left` build results after push.
+- **CI Status:** `gh` CLI is not installed locally. Public GitHub API shows `.github/workflows/build.yml` (`Build ZMK firmware`) is `active`, with `0` check-runs auto-enqueued for `b4850a1` (same as `69fda61` / `7456929`; last completed run remains `#50532358579` on `07c5f5e`). Trigger `Build ZMK firmware` via `workflow_dispatch` on `feat/keylog-showcase` to build `toucan_left` and record final Flash/RAM figures.
