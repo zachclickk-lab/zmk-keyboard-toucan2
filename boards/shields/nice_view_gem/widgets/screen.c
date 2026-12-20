@@ -321,9 +321,10 @@ static void cycle_screen_work_cb(struct k_work *work) {
     }
 
     /*
-     * Unified cycle order (12 profiles total):
+     * Unified cycle order (15 profiles total):
      *   Profile 0 (Status HUD) -> Profile 1 (GIF 0..N-1)
-     *   -> 4 Keypress Wall profiles -> 6 1-Bit Canvas profiles -> Profile 0 (Status HUD).
+     *   -> 4 Keypress Wall profiles -> 8 1-Bit Canvas profiles
+     *   -> Portrait Status -> Profile 0 (Status HUD).
      */
     if (active_profile == SCREEN_PROFILE_ANIMATION &&
         (active_anim_idx + 1U) < CUSTOM_ANIM_COUNT) {
