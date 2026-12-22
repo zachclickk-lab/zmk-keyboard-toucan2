@@ -49,7 +49,7 @@ RING_CANVAS_IDS = frozenset(
 
 # Built-in procedural 1-bit display mode IDs (implemented in widgets/procedural.c).
 PROCEDURAL_IDS = frozenset(
-    {"seismograph", "odometer_wpm", "falling_sand", "heatmap_36"}
+    {"seismograph", "odometer_wpm", "falling_sand", "heatmap_36", "cave_formations"}
 )
 
 # Standalone generated media assets (id -> builder script + generated outputs).

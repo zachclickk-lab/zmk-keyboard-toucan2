@@ -1,13 +1,10 @@
 {
   "active_cycle": [
     "status",
-    "receipt",
-    "crawl",
     "portrait",
     "seismograph",
-    "odometer_wpm",
-    "falling_sand",
-    "heatmap_36"
+    "cave_formations",
+    "odometer_wpm"
   ],
   "catalog": {
     "status": {
@@ -125,6 +122,12 @@
       "type": "procedural",
       "description": "Stacked split 36-key Toucan 2 schematic with live key-down flash, 5-level Bayer dither heatmap, split battery badges, BT dots, and layer badge (Light/Dark).",
       "toast_label": "HEATMAP",
+      "module": "procedural"
+    },
+    "cave_formations": {
+      "type": "procedural",
+      "description": "7-column karst grotto with vaulted Bayer-dithered walls, tapered stalactites, accelerating drips, rubble-founded stalagmites, 3-fall collapse wipe, and a swooping bat every 50 keys (Light/Dark).",
+      "toast_label": "CAVE",
       "module": "procedural"
     }
   }

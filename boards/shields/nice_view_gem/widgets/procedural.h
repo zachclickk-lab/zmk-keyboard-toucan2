@@ -15,6 +15,7 @@ enum procedural_mode_id {
     PROC_MODE_ODOMETER_WPM,
     PROC_MODE_FALLING_SAND,
     PROC_MODE_HEATMAP_36,
+    PROC_MODE_CAVE_FORMATIONS,
     PROC_MODE_COUNT,
 };
 
@@ -40,8 +41,8 @@ void procedural_leave(void);
 /*
  * Handle &toggle_theme for the active procedural mode:
  * - falling_sand: triggers wind-gust clear (returns PROC_THEME_REPURPOSED)
- * - odometer_wpm / heatmap_36: single tap toggles theme (PROC_THEME_TOGGLED);
- *   double tap within 450 ms resets session counters (PROC_THEME_RESET)
+ * - odometer_wpm / heatmap_36 / cave_formations: single tap toggles theme
+ *   (PROC_THEME_TOGGLED); double tap within 450 ms resets mode state (PROC_THEME_RESET)
  * - seismograph: toggles theme (PROC_THEME_TOGGLED)
  */
 enum procedural_theme_result procedural_handle_toggle_theme(bool dark_mode);

@@ -20,6 +20,8 @@ void keylog_canvas_draw_rect(int16_t x, int16_t y, int16_t w, int16_t h, bool on
 void keylog_canvas_fill_rect(int16_t x, int16_t y, int16_t w, int16_t h, bool on);
 void keylog_canvas_draw_glyph(const lv_font_t *font, int16_t x, int16_t y, uint32_t cp,
                               uint8_t scale, bool inverted);
+void keylog_canvas_save_rows_1bit(uint8_t *dst, int16_t y_start, int16_t row_count);
+void keylog_canvas_restore_rows_1bit(const uint8_t *src, int16_t y_start, int16_t row_count);
 
 /* Create the shared 144x168 1-bit LVGL canvas inside parent (hidden by default). */
 lv_obj_t *keylog_canvas_create(lv_obj_t *parent);
