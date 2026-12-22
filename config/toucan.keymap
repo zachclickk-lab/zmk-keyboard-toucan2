@@ -510,10 +510,10 @@
         adjust_layer {
             display-name = "ADJUST";
             bindings = <
-&none  &bootloader  &sys_reset  &trans  &trans  &trans    &m_pass  &trans        &trans        &trans        &studio_unlock  &none
-&none  &trans       &trans      &trans  &trans  &trans    &m_comp  &next_anim    &toggle_theme &trans        &out OUT_TOG    &none
-&none  &trans       &trans      &trans  &trans  &trans    &bt BT_SEL 0    &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_SEL 3  &bt BT_CLR      &none
-                                &trans  &trans  &leader    &num_word RAISE  &trans  &trans
+&none  &bootloader  &sys_reset  &trans  &trans  &trans    &m_pass       &trans        &trans        &trans        &studio_unlock  &none
+&none  &trans       &trans      &trans  &trans  &trans    &m_comp       &next_anim    &toggle_theme &out OUT_TOG  &bt BT_CLR      &none
+&none  &trans       &trans      &trans  &trans  &trans    &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_SEL 3  &bt BT_SEL 4    &none
+                                &trans  &trans  &leader   &num_word RAISE  &trans  &trans
             >;
         };
 
