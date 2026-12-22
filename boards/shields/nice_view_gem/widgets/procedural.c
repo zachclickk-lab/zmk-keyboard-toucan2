@@ -1976,7 +1976,7 @@ static void draw_cave_rubble_pile_locked(uint8_t col, uint8_t height, int8_t y_s
         int16_t adx = (dx < 0) ? (int16_t)(-dx) : dx;
         int16_t slope_h = (int16_t)(((int16_t)height * (half_span - adx)) / half_span);
         uint32_t h = cave_hash((uint32_t)seed * 19U + (uint32_t)(dx + 32) * 7U);
-        int16_t jag = (adx < half_span - 2) ? ((int16_t)(h % 3U) - 1) : 0;
+        int16_t jag = (adx < half_span - 2) ? ((int16_t)(h % 5U) - 2) : 0;
         int16_t col_h = (int16_t)(slope_h + jag);
         if (col_h < 1) {
             col_h = 1;
@@ -1987,9 +1987,14 @@ static void draw_cave_rubble_pile_locked(uint8_t col, uint8_t height, int8_t y_s
         }
         keylog_canvas_draw_vline(px, top_y, (int16_t)(base_y - top_y + 1), true);
 
-        for (int16_t py = (int16_t)(top_y + 2); py < base_y - 1; py = (int16_t)(py + 3)) {
-            if ((((uint32_t)px + (uint32_t)py * 2U + seed) % 5U) == 0U) {
+        /* Organic non-repeating rubble chunk seams (no regular grid/modulo stripes) */
+        for (int16_t py = (int16_t)(top_y + 2); py < base_y - 1; py++) {
+            uint32_t ch = cave_hash((uint32_t)px * 37U + (uint32_t)py * 101U + (uint32_t)seed);
+            if ((ch & 31U) < 3U) {
                 keylog_canvas_draw_pixel(px, py, false);
+                if ((ch & 64U) != 0U && px + 1 < PROC_W - 2) {
+                    keylog_canvas_draw_pixel((int16_t)(px + 1), py, false);
+                }
             }
         }
     }
@@ -2089,11 +2094,13 @@ static void draw_cave_stalagmite_locked(uint8_t col, int16_t len, int8_t y_shift
         keylog_canvas_draw_hline(x0, py, (int16_t)(x1 - x0 + 1), true);
 
         if (rh > 0U && dy < (int16_t)rh - 1) {
-            if (((uint32_t)dy % 3U) == 1U) {
-                uint8_t rseed = (uint8_t)(cave_col_seed[col] ^ 0xA5U);
-                for (int16_t px = (int16_t)(x0 + 1); px < x1; px++) {
-                    if ((((uint32_t)px + (uint32_t)py * 2U + rseed) % 6U) == 0U) {
-                        keylog_canvas_draw_pixel(px, py, false);
+            uint8_t rseed = (uint8_t)(cave_col_seed[col] ^ 0xA5U);
+            for (int16_t px = (int16_t)(x0 + 1); px < x1; px++) {
+                uint32_t ch = cave_hash((uint32_t)px * 37U + (uint32_t)py * 101U + (uint32_t)rseed);
+                if ((ch & 31U) < 3U) {
+                    keylog_canvas_draw_pixel(px, py, false);
+                    if ((ch & 64U) != 0U && px + 1 < x1) {
+                        keylog_canvas_draw_pixel((int16_t)(px + 1), py, false);
                     }
                 }
             }
