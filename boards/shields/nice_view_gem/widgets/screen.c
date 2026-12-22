@@ -620,6 +620,7 @@ static void sync_mouse_layer_pause_state(bool mouse_active) {
     is_mouse_layer_active = mouse_active;
     bool paused = is_animation_playback_paused();
 
+#if defined(SCREEN_HAS_GIF) || defined(SCREEN_HAS_KEYLOG)
     struct zmk_widget_screen *widget;
     SYS_SLIST_FOR_EACH_CONTAINER(&widgets, widget, node) {
 #ifdef SCREEN_HAS_GIF
@@ -636,6 +637,7 @@ static void sync_mouse_layer_pause_state(bool mouse_active) {
         keylog_widget_set_paused(&widget->keylog, paused);
 #endif
     }
+#endif
 #ifdef SCREEN_HAS_PROCEDURAL
     procedural_set_paused(paused);
 #endif

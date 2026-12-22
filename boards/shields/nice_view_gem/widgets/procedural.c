@@ -2,8 +2,10 @@
  * Procedural 1-bit display modes for Toucan 2's 144x168 Sharp MIP central display:
  *   1. seismograph  - Scrolling 1-bit paper-drum keystroke recorder (12 Hz active, auto-pause)
  *   2. odometer_wpm - 6-digit rolling session odometer + live WPM & 60s sparkline
- *   3. falling_sand - Fixed Light-mode 48x56 (3x3 px grain) sand pile + wind-gust clear
- *   4. heatmap_36   - Stacked split 36-key schematic with live flash & 5-level Bayer dither
+ *   3. falling_sand    - Fixed Light-mode 48x56 (3x3 px grain) sand pile + wind-gust clear
+ *   4. heatmap_36      - Stacked split 36-key schematic with live flash & 5-level Bayer dither
+ *   5. cave_formations - 7-column karst grotto: stalactites, drips, rubble-founded stalagmites,
+ *                        3-fall collapse wipe, vaulted Bayer cave BG, and 50-key swooping bat
  *
  * Zero extra framebuffer RAM: reuses the single shared 144x168 1-bit canvas buffer
  * owned by widgets/keylog_canvas.c (~3,032 B). All timers run on zmk_display_work_q(),
@@ -43,6 +45,7 @@
 #define ODO_ROLL_TICK_MS     66U   /* ~15 Hz for 3-frame mechanical drum roll */
 #define WPM_BUCKET_TICK_MS   1000U /* 1 Hz sparkline bucket shift while active */
 #define SAND_TICK_MS         71U   /* ~14 Hz */
+#define CAVE_TICK_MS         71U   /* ~14 Hz (only active during drips, bat, or break-off) */
 #define DOUBLE_TAP_RESET_MS  450LL /* Double-tap &toggle_theme window for session reset */
 
 /* ---------------------------------------------------------------------------
@@ -78,7 +81,7 @@ static const uint16_t proc_font_3x5[64] = {
  * Crisp 5x7 bitmap font (5px wide x 7px tall, 6px advance) for high MIP legibility
  * --------------------------------------------------------------------------- */
 #if defined(SCREEN_ENABLE_SEISMOGRAPH) || defined(SCREEN_ENABLE_ODOMETER_WPM) ||                   \
-    defined(SCREEN_ENABLE_HEATMAP_36)
+    defined(SCREEN_ENABLE_HEATMAP_36) || defined(SCREEN_ENABLE_CAVE_FORMATIONS)
 static const uint8_t proc_font_5x7_digits[10][7] = {
     {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, /* 0 */
     {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, /* 1 */
@@ -185,7 +188,7 @@ static const uint8_t proc_digits_6x9[10][9] = {
 #endif /* SCREEN_ENABLE_ODOMETER_WPM */
 
 #if defined(SCREEN_ENABLE_SEISMOGRAPH) || defined(SCREEN_ENABLE_ODOMETER_WPM) ||                   \
-    defined(SCREEN_ENABLE_HEATMAP_36)
+    defined(SCREEN_ENABLE_HEATMAP_36) || defined(SCREEN_ENABLE_CAVE_FORMATIONS)
 /* Full layer names matching config/toucan.keymap */
 static const char *const layer_full_names[5] = {
     "MAIN", "LOWER", "RAISE", "ADJUST", "MOUSE",
@@ -243,6 +246,24 @@ static const uint8_t idx36_to_col10[36] = {
 
 static const uint8_t col10_to_sand_x[10] = {3, 7, 12, 17, 21, 26, 30, 35, 40, 44};
 #endif /* SCREEN_ENABLE_FALLING_SAND */
+
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+/*
+ * Symmetric 7-column split mapping across Toucan 2's 36 active keys (0..35):
+ *   C0: L0+L1 (QW/AS/ZX)  C1: L2 (EDC)  C2: L3 (RFV)  C3: L4+R0 (TGB / YHN)
+ *   C4: R1 (UJM)          C5: R2 (IK,)  C6: R3+R4 (OP/L'/./)
+ */
+static const uint8_t idx36_to_col7[36] = {
+    0U, 0U, 1U, 2U, 3U, /* Left row 0 */
+    0U, 0U, 1U, 2U, 3U, /* Left row 1 */
+    0U, 0U, 1U, 2U, 3U, /* Left row 2 */
+    2U, 2U, 3U,         /* Left thumbs */
+    3U, 4U, 5U, 6U, 6U, /* Right row 0 */
+    3U, 4U, 5U, 6U, 6U, /* Right row 1 */
+    3U, 4U, 5U, 6U, 6U, /* Right row 2 */
+    3U, 4U, 4U,         /* Right thumbs */
+};
+#endif /* SCREEN_ENABLE_CAVE_FORMATIONS */
 
 /* ---------------------------------------------------------------------------
  * Shared drawing helpers (exact parity with local_preview/toucan_preview.html)
@@ -408,6 +429,94 @@ static const uint8_t bayer_4x4[16] = {
 };
 #endif
 
+/* Mode 5: Cave Formations state (~350 B static RAM, zero heap allocation) */
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+#define CAVE_COLS           7U
+#define CAVE_TOP_Y          17
+#define CAVE_BOT_Y          166
+#define CAVE_MAX_DRIPS      12U
+#define CAVE_MAX_DEBRIS     24U
+#define CAVE_MIN_DRIP_LEN   6U
+#define CAVE_FALLS_TO_WIPE  3U
+#define CAVE_GROWTH_Q       8U  /* 2.0 px per keystroke (quarter-pixel fixed point) */
+#define CAVE_DRIP_EVERY     3U  /* Keystrokes per column per droplet detachment */
+#define CAVE_MAX_HEIGHT     76U /* Max stalactite length (px) before ceiling fracture */
+#define CAVE_MAX_STAG_H     46U /* Max stalagmite height (px) above floor */
+#define CAVE_BAT_EVERY      50U /* Keystrokes between swooping cave bats */
+
+enum cave_phase_id {
+    CAVE_PHASE_IDLE = 0,
+    CAVE_PHASE_CRACK,
+    CAVE_PHASE_FALL,
+    CAVE_PHASE_SHATTER,
+    CAVE_PHASE_CASCADE,
+};
+
+struct cave_drip {
+    bool active;
+    uint8_t col;
+    uint8_t splash;
+    int16_t x;
+    int16_t y_fp;
+    int16_t vy_fp;
+    int16_t impact_y;
+};
+
+struct cave_debris {
+    bool active;
+    uint8_t size;
+    uint8_t life;
+    int16_t x_fp;
+    int16_t y_fp;
+    int16_t vx_fp;
+    int16_t vy_fp;
+};
+
+struct cave_bat_state {
+    bool active;
+    int8_t dir;
+    int8_t next_dir;
+    int16_t x;
+    int16_t y_base;
+    uint16_t tick;
+};
+
+static const int16_t cave_col_x[CAVE_COLS] = {12, 32, 52, 72, 92, 112, 132};
+
+/* 13x7 scalloped cave bat bitmaps (3 poses cycled 0->1->2->1; bit 12 = leftmost px) */
+static const uint16_t cave_bat_sprites[3][7] = {
+    {0x1001U, 0x1803U, 0x1C57U, 0x0FFEU, 0x03F8U, 0x00E0U, 0x00A0U}, /* Wings UP */
+    {0x0000U, 0x00A0U, 0x0FFEU, 0x1FFFU, 0x1B7BU, 0x10E1U, 0x0000U}, /* Wings MID */
+    {0x00A0U, 0x01F0U, 0x07FCU, 0x0E77U, 0x1843U, 0x1001U, 0x0000U}, /* Wings DOWN */
+};
+static const uint8_t cave_bat_cycle[4] = {0U, 1U, 2U, 1U};
+static const int8_t cave_bat_swoop_dy[8] = {0, -2, -3, -2, 0, 2, 3, 2};
+
+static uint16_t cave_stal_len_q[CAVE_COLS];
+static uint16_t cave_stag_len_q[CAVE_COLS];
+static uint8_t cave_rubble_h[CAVE_COLS];
+static uint8_t cave_drip_accum[CAVE_COLS];
+static uint8_t cave_col_seed[CAVE_COLS];
+static struct cave_drip cave_drips[CAVE_MAX_DRIPS];
+static struct cave_debris cave_debris[CAVE_MAX_DEBRIS];
+static struct cave_bat_state cave_bat = {.next_dir = 1};
+
+static bool cave_initialized = false;
+static uint16_t cave_geo_seed = 17U;
+static enum cave_phase_id cave_phase = CAVE_PHASE_IDLE;
+static uint8_t cave_break_col = 0U;
+static uint8_t cave_phase_tick = 0U;
+static uint8_t cave_fall_orig_len = 0U;
+static uint8_t cave_fall_len = 0U;
+static int16_t cave_fall_y_fp = 0;
+static int16_t cave_fall_vy_fp = 0;
+static int16_t cave_impact_y = 160;
+static int8_t cave_shake_y = 0;
+static uint8_t cave_fallen_count = 0U;
+static uint8_t cave_bat_key_count = 0U;
+static bool cave_anim_active = false;
+#endif /* SCREEN_ENABLE_CAVE_FORMATIONS */
+
 /* Forward declarations for work items */
 static void proc_render_active_locked(void);
 static void proc_sync_timers_locked(void);
@@ -428,6 +537,10 @@ K_WORK_DELAYABLE_DEFINE(wpm_sec_work, wpm_sec_work_cb);
 #ifdef SCREEN_ENABLE_FALLING_SAND
 static void sand_tick_work_cb(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(sand_tick_work, sand_tick_work_cb);
+#endif
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+static void cave_tick_work_cb(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(cave_tick_work, cave_tick_work_cb);
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -1084,6 +1197,1137 @@ static void render_heatmap_36_locked(void) {
 #endif /* SCREEN_ENABLE_HEATMAP_36 */
 
 /* ---------------------------------------------------------------------------
+ * Mode 5: Cave Formations (7-Col Karst Grotto, 3-Fall Wipe, Dank BG, Bat)
+ * --------------------------------------------------------------------------- */
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+static uint32_t cave_hash(uint32_t v) {
+    uint32_t x = v ^ 0x5bd1e995U;
+    x = (x ^ (x >> 13)) * 0x27d4eb2dU;
+    return x ^ (x >> 15);
+}
+
+static void cave_init_seeds_locked(void) {
+    for (uint8_t c = 0U; c < CAVE_COLS; c++) {
+        cave_col_seed[c] = (uint8_t)(cave_hash((uint32_t)cave_geo_seed * 97U + c * 31U + 7U) & 0xFFU);
+    }
+    cave_initialized = true;
+}
+
+static void cave_ensure_init_locked(void) {
+    if (!cave_initialized) {
+        cave_init_seeds_locked();
+    }
+}
+
+static bool cave_has_active_motion_locked(void) {
+    if (cave_phase != CAVE_PHASE_IDLE || cave_bat.active) {
+        return true;
+    }
+    for (uint8_t i = 0U; i < CAVE_MAX_DRIPS; i++) {
+        if (cave_drips[i].active) {
+            return true;
+        }
+    }
+    for (uint8_t i = 0U; i < CAVE_MAX_DEBRIS; i++) {
+        if (cave_debris[i].active) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void cave_reset_all_locked(bool advance_seed, bool clear_bat) {
+    memset(cave_stal_len_q, 0, sizeof(cave_stal_len_q));
+    memset(cave_stag_len_q, 0, sizeof(cave_stag_len_q));
+    memset(cave_rubble_h, 0, sizeof(cave_rubble_h));
+    memset(cave_drip_accum, 0, sizeof(cave_drip_accum));
+    memset(cave_drips, 0, sizeof(cave_drips));
+    memset(cave_debris, 0, sizeof(cave_debris));
+    cave_phase = CAVE_PHASE_IDLE;
+    cave_phase_tick = 0U;
+    cave_shake_y = 0;
+    cave_fallen_count = 0U;
+    if (clear_bat) {
+        cave_bat_key_count = 0U;
+        cave_bat.active = false;
+    }
+    if (advance_seed) {
+        cave_geo_seed = (uint16_t)(cave_geo_seed + 13U);
+        cave_init_seeds_locked();
+    } else {
+        cave_ensure_init_locked();
+    }
+    cave_anim_active = cave_has_active_motion_locked();
+}
+
+static int16_t cave_ceil_crust(int16_t x) {
+    uint32_t ux = (uint32_t)x;
+    uint32_t arch = 0U;
+    if (x < 16) {
+        uint32_t d = (uint32_t)(16 - x);
+        arch = (d * d) / 36U;
+    } else if (x > 127) {
+        uint32_t d = (uint32_t)(x - 127);
+        arch = (d * d) / 36U;
+    }
+    if (arch > 8U) {
+        arch = 8U;
+    }
+    uint32_t wave = cave_hash((ux >> 2) + (uint32_t)cave_geo_seed * 7U) % 3U;
+    uint32_t micro = cave_hash(ux + (uint32_t)cave_geo_seed * 19U) & 1U;
+    return (int16_t)(2U + wave + micro + arch);
+}
+
+static int16_t cave_floor_crust(int16_t x) {
+    uint32_t ux = (uint32_t)x;
+    uint32_t arch = 0U;
+    if (x < 14) {
+        uint32_t d = (uint32_t)(14 - x);
+        arch = (d * d) / 42U;
+    } else if (x > 129) {
+        uint32_t d = (uint32_t)(x - 129);
+        arch = (d * d) / 42U;
+    }
+    if (arch > 5U) {
+        arch = 5U;
+    }
+    uint32_t wave = cave_hash((ux >> 2) + (uint32_t)cave_geo_seed * 13U + 53U) % 2U;
+    uint32_t micro = cave_hash(ux + (uint32_t)cave_geo_seed * 29U + 11U) & 1U;
+    return (int16_t)(2U + wave + micro + arch);
+}
+
+static int16_t cave_side_wall_w(int16_t y, bool is_right) {
+    int16_t dy_top = (int16_t)(y - CAVE_TOP_Y);
+    int16_t dy_bot = (int16_t)(CAVE_BOT_Y - y);
+    uint32_t base = 2U;
+    if (dy_top < 22) {
+        base += (uint32_t)(22 - dy_top) / 4U;
+    }
+    if (dy_bot < 18) {
+        base += (uint32_t)(18 - dy_bot) / 5U;
+    }
+    uint32_t seg = (uint32_t)y / 6U;
+    uint32_t h = cave_hash(seg * 29U + (is_right ? 101U : 37U) + (uint32_t)cave_geo_seed * 5U);
+    uint32_t crag = h % 3U;
+    uint32_t micro = cave_hash((uint32_t)y + (is_right ? 73U : 11U) + (uint32_t)cave_geo_seed) & 1U;
+    uint32_t total = base + crag + micro;
+    return (int16_t)((total > 9U) ? 9U : total);
+}
+
+static int16_t cave_stal_center_x(uint8_t col, int16_t dy, int16_t len) {
+    int16_t cx = cave_col_x[col];
+    if (len < 12 || dy < 4) {
+        return cx;
+    }
+    uint8_t seed = cave_col_seed[col];
+    int16_t dir = (seed & 1U) ? 1 : -1;
+    int16_t band = (int16_t)((dy * 3) / len);
+    if (band == 1 && ((seed >> 1) & 1U)) {
+        return (int16_t)(cx + dir);
+    }
+    return cx;
+}
+
+static int16_t cave_ground_surface_y_locked(uint8_t col) {
+    int16_t cx = cave_col_x[col];
+    int16_t floor_top = (int16_t)(CAVE_BOT_Y - cave_floor_crust(cx));
+    int16_t total_h = (int16_t)(cave_rubble_h[col] + (cave_stag_len_q[col] >> 2));
+    if (total_h <= 0) {
+        return floor_top;
+    }
+    int16_t crown_y = (int16_t)(CAVE_BOT_Y - 1 - total_h);
+    return (crown_y < floor_top) ? crown_y : floor_top;
+}
+
+static void cave_spawn_bat_locked(void) {
+    if (cave_bat.active) {
+        return;
+    }
+    int8_t dir = (cave_bat.next_dir < 0) ? -1 : 1;
+    cave_bat.next_dir = (int8_t)(-dir);
+    cave_bat.active = true;
+    cave_bat.dir = dir;
+    cave_bat.x = (dir > 0) ? -14 : (PROC_W + 2);
+    cave_bat.tick = 0U;
+
+    uint16_t sum_stal = 0U;
+    uint16_t sum_stag = 0U;
+    for (uint8_t c = 0U; c < CAVE_COLS; c++) {
+        sum_stal = (uint16_t)(sum_stal + (cave_stal_len_q[c] >> 2));
+        sum_stag = (uint16_t)(sum_stag + (cave_stag_len_q[c] >> 2) + cave_rubble_h[c]);
+    }
+    int16_t avg_stal = (int16_t)(sum_stal / CAVE_COLS);
+    int16_t avg_stag = (int16_t)(sum_stag / CAVE_COLS);
+    int16_t open_top = (int16_t)(CAVE_TOP_Y + 18 + avg_stal);
+    if (open_top > 96) {
+        open_top = 96;
+    }
+    int16_t open_bot = (int16_t)(CAVE_BOT_Y - 22 - avg_stag);
+    if (open_bot < open_top + 14) {
+        open_bot = (int16_t)(open_top + 14);
+    }
+    int16_t jitter = (int16_t)(cave_hash(session_keys * 17U + (uint32_t)cave_geo_seed) % 15U) - 7;
+    int16_t y = (int16_t)((open_top + open_bot) / 2 + jitter);
+    if (y < 38) {
+        y = 38;
+    } else if (y > 132) {
+        y = 132;
+    }
+    cave_bat.y_base = y;
+    cave_anim_active = true;
+}
+
+static void cave_spawn_drip_locked(uint8_t col) {
+    int16_t len = (int16_t)(cave_stal_len_q[col] >> 2);
+    int16_t start_y = (int16_t)(CAVE_TOP_Y + ((len > 3) ? len : 3));
+    int16_t tip_x = cave_stal_center_x(col, (len > 0) ? (int16_t)(len - 1) : 0, (len > 0) ? len : 1);
+    for (uint8_t i = 0U; i < CAVE_MAX_DRIPS; i++) {
+        if (!cave_drips[i].active) {
+            cave_drips[i].active = true;
+            cave_drips[i].col = col;
+            cave_drips[i].splash = 0U;
+            cave_drips[i].x = tip_x;
+            cave_drips[i].y_fp = (int16_t)((start_y + 1) * 16);
+            cave_drips[i].vy_fp = 12;
+            cave_drips[i].impact_y = cave_ground_surface_y_locked(col);
+            cave_anim_active = true;
+            return;
+        }
+    }
+}
+
+static void cave_spawn_debris_locked(int16_t x, int16_t y, int16_t vx_fp, int16_t vy_fp,
+                                     uint8_t size, uint8_t life) {
+    for (uint8_t i = 0U; i < CAVE_MAX_DEBRIS; i++) {
+        if (!cave_debris[i].active) {
+            cave_debris[i].active = true;
+            cave_debris[i].size = size;
+            cave_debris[i].life = life;
+            cave_debris[i].x_fp = (int16_t)(x * 16);
+            cave_debris[i].y_fp = (int16_t)(y * 16);
+            cave_debris[i].vx_fp = vx_fp;
+            cave_debris[i].vy_fp = vy_fp;
+            cave_anim_active = true;
+            return;
+        }
+    }
+}
+
+static void cave_start_break_off_locked(uint8_t col) {
+    if (cave_phase != CAVE_PHASE_IDLE) {
+        return;
+    }
+    cave_phase = CAVE_PHASE_CRACK;
+    cave_break_col = col;
+    cave_phase_tick = 0U;
+    cave_shake_y = 0;
+    cave_fall_orig_len = (uint8_t)(cave_stal_len_q[col] >> 2);
+    cave_fall_len = (cave_fall_orig_len > 9U) ? (uint8_t)(cave_fall_orig_len - 3U) : 6U;
+    cave_impact_y = cave_ground_surface_y_locked(col);
+    cave_anim_active = true;
+}
+
+static void cave_on_key_locked(uint8_t col7, bool is_thumb, bool is_right_half) {
+    cave_ensure_init_locked();
+
+    cave_bat_key_count++;
+    if (cave_bat_key_count >= CAVE_BAT_EVERY) {
+        cave_bat_key_count = 0U;
+        cave_spawn_bat_locked();
+    }
+
+    if (cave_phase != CAVE_PHASE_IDLE) {
+        return;
+    }
+
+    if (is_thumb) {
+        uint8_t start_c = is_right_half ? 3U : 0U;
+        int8_t best_col = -1;
+        int16_t best_score = -1;
+        for (uint8_t step = 0U; step < 4U; step++) {
+            uint8_t c = (uint8_t)(start_c + ((step + (uint8_t)session_keys) % 4U));
+            uint16_t l = (uint16_t)(cave_stal_len_q[c] >> 2);
+            if (l >= CAVE_MIN_DRIP_LEN) {
+                int16_t score = (int16_t)(cave_drip_accum[c] * 16U + l);
+                if (score > best_score) {
+                    best_score = score;
+                    best_col = (int8_t)c;
+                }
+            }
+        }
+        if (best_col < 0) {
+            for (uint8_t step = 0U; step < CAVE_COLS; step++) {
+                uint8_t c = (uint8_t)((step + (uint8_t)session_keys) % CAVE_COLS);
+                uint16_t l = (uint16_t)(cave_stal_len_q[c] >> 2);
+                if (l >= CAVE_MIN_DRIP_LEN) {
+                    int16_t score = (int16_t)(cave_drip_accum[c] * 16U + l);
+                    if (score > best_score) {
+                        best_score = score;
+                        best_col = (int8_t)c;
+                    }
+                }
+            }
+        }
+        if (best_col >= 0) {
+            cave_spawn_drip_locked((uint8_t)best_col);
+            cave_drip_accum[best_col] = 0U;
+        }
+        return;
+    }
+
+    cave_stal_len_q[col7] = (uint16_t)(cave_stal_len_q[col7] + CAVE_GROWTH_Q);
+    cave_drip_accum[col7]++;
+    uint16_t len_px = (uint16_t)(cave_stal_len_q[col7] >> 2);
+    if (cave_drip_accum[col7] >= CAVE_DRIP_EVERY && len_px >= CAVE_MIN_DRIP_LEN) {
+        cave_drip_accum[col7] = 0U;
+        cave_spawn_drip_locked(col7);
+    }
+
+    uint16_t ground_used = (uint16_t)((cave_stag_len_q[col7] >> 2) + cave_rubble_h[col7]);
+    int16_t clearance = (int16_t)((CAVE_BOT_Y - CAVE_TOP_Y - 16) - (int16_t)ground_used);
+    uint16_t max_allowed =
+        (clearance > 0 && (uint16_t)clearance < CAVE_MAX_HEIGHT) ? (uint16_t)clearance : CAVE_MAX_HEIGHT;
+    if (len_px >= max_allowed) {
+        cave_stal_len_q[col7] = (uint16_t)(max_allowed << 2);
+        cave_start_break_off_locked(col7);
+    }
+}
+
+static void cave_tick_locked(void) {
+    /* 1. Update swooping cave bat */
+    if (cave_bat.active) {
+        int16_t boost =
+            (cave_phase == CAVE_PHASE_SHATTER || cave_phase == CAVE_PHASE_CASCADE) ? 2 : 0;
+        cave_bat.x = (int16_t)(cave_bat.x + (int16_t)cave_bat.dir * (3 + boost));
+        cave_bat.tick++;
+        if ((cave_bat.dir > 0 && cave_bat.x > PROC_W + 4) ||
+            (cave_bat.dir < 0 && cave_bat.x < -16)) {
+            cave_bat.active = false;
+        }
+    }
+
+    /* 2. Update falling droplets & 2-frame splash crowns */
+    for (uint8_t i = 0U; i < CAVE_MAX_DRIPS; i++) {
+        struct cave_drip *d = &cave_drips[i];
+        if (!d->active) {
+            continue;
+        }
+        if (d->splash > 0U) {
+            d->splash--;
+            if (d->splash == 0U) {
+                d->active = false;
+            }
+            continue;
+        }
+        d->vy_fp = (int16_t)((d->vy_fp + 8 > 84) ? 84 : (d->vy_fp + 8));
+        d->y_fp = (int16_t)(d->y_fp + d->vy_fp);
+        int16_t py = (int16_t)(d->y_fp / 16);
+        int16_t target_y = cave_ground_surface_y_locked(d->col);
+        if (py >= target_y) {
+            d->impact_y = target_y;
+            d->y_fp = (int16_t)(target_y * 16);
+            d->splash = 2U;
+            if (cave_phase == CAVE_PHASE_IDLE) {
+                int16_t room = (int16_t)CAVE_MAX_STAG_H - (int16_t)cave_rubble_h[d->col];
+                uint16_t max_stag_q = (uint16_t)(((room > 8) ? room : 8) << 2);
+                uint16_t next_q = (uint16_t)(cave_stag_len_q[d->col] + 9U);
+                cave_stag_len_q[d->col] = (next_q > max_stag_q) ? max_stag_q : next_q;
+            }
+        }
+    }
+
+    /* 3. Update airborne rock/dust debris chunks */
+    for (uint8_t i = 0U; i < CAVE_MAX_DEBRIS; i++) {
+        struct cave_debris *p = &cave_debris[i];
+        if (!p->active) {
+            continue;
+        }
+        p->vy_fp = (int16_t)(p->vy_fp + 10);
+        p->x_fp = (int16_t)(p->x_fp + p->vx_fp);
+        p->y_fp = (int16_t)(p->y_fp + p->vy_fp);
+        if (p->life > 0U) {
+            p->life--;
+        }
+        int16_t px = (int16_t)(p->x_fp / 16);
+        int16_t py = (int16_t)(p->y_fp / 16);
+        if (p->life == 0U || px <= 2 || px >= PROC_W - 3 || py >= CAVE_BOT_Y - 1) {
+            p->active = false;
+        }
+    }
+
+    /* 4. Advance break-off & 3-fall rubble/collapse state machine */
+    if (cave_phase == CAVE_PHASE_CRACK) {
+        cave_phase_tick++;
+        int16_t cx = cave_col_x[cave_break_col];
+        if (cave_phase_tick == 1U || cave_phase_tick == 3U || cave_phase_tick == 5U) {
+            uint32_t s = cave_hash((uint32_t)cave_phase_tick * 17U +
+                                   (uint32_t)cave_break_col * 11U + (uint32_t)cave_geo_seed);
+            cave_spawn_debris_locked((int16_t)(cx + (int16_t)(s & 3U) - 2), CAVE_TOP_Y + 4,
+                                     (int16_t)((s >> 2) & 7U) - 3, 6, 1U, 10U);
+        }
+        if (cave_phase_tick >= 6U) {
+            cave_phase = CAVE_PHASE_FALL;
+            cave_phase_tick = 0U;
+            cave_fall_orig_len = (uint8_t)(cave_stal_len_q[cave_break_col] >> 2);
+            cave_fall_len =
+                (cave_fall_orig_len > 9U) ? (uint8_t)(cave_fall_orig_len - 3U) : 6U;
+            cave_fall_y_fp = (int16_t)((CAVE_TOP_Y + 4) * 16);
+            cave_fall_vy_fp = 22;
+            cave_stal_len_q[cave_break_col] = 3U << 2;
+            for (uint8_t k = 0U; k < 4U; k++) {
+                uint32_t h = cave_hash((uint32_t)k * 23U + (uint32_t)cave_break_col * 7U +
+                                       (uint32_t)cave_geo_seed);
+                cave_spawn_debris_locked((int16_t)(cx + (int16_t)(h % 7U) - 3), CAVE_TOP_Y + 4,
+                                         (int16_t)((h >> 3) % 13U) - 6,
+                                         (int16_t)(4U + (h & 7U)), 1U, 12U);
+            }
+        }
+    } else if (cave_phase == CAVE_PHASE_FALL) {
+        cave_phase_tick++;
+        cave_fall_vy_fp =
+            (int16_t)((cave_fall_vy_fp + 24 > 168) ? 168 : (cave_fall_vy_fp + 24));
+        cave_fall_y_fp = (int16_t)(cave_fall_y_fp + cave_fall_vy_fp);
+        int16_t fall_top_y = (int16_t)(cave_fall_y_fp / 16);
+        int16_t fall_tip_y = (int16_t)(fall_top_y + (int16_t)cave_fall_len);
+        int16_t cx = cave_col_x[cave_break_col];
+        cave_impact_y = cave_ground_surface_y_locked(cave_break_col);
+
+        if ((cave_phase_tick & 1U) == 1U) {
+            uint32_t h = cave_hash((uint32_t)cave_phase_tick * 31U + (uint32_t)cave_geo_seed);
+            cave_spawn_debris_locked((int16_t)(cx + (int16_t)(h % 5U) - 2), fall_top_y,
+                                     (int16_t)((h >> 3) % 7U) - 3, -4, 1U, 7U);
+        }
+
+        if (fall_tip_y >= cave_impact_y) {
+            cave_phase = CAVE_PHASE_SHATTER;
+            cave_phase_tick = 0U;
+            cave_shake_y = 1;
+            cave_fallen_count++;
+
+            uint8_t pile_add = (uint8_t)(8U + (cave_fall_orig_len / 16U));
+            if (pile_add > 13U) {
+                pile_add = 13U;
+            }
+            uint8_t crushed_stag = (uint8_t)((cave_stag_len_q[cave_break_col] >> 2) / 3U);
+            uint16_t next_rubble =
+                (uint16_t)cave_rubble_h[cave_break_col] + pile_add + crushed_stag;
+            cave_rubble_h[cave_break_col] = (next_rubble > 18U) ? 18U : (uint8_t)next_rubble;
+            cave_stag_len_q[cave_break_col] = 0U;
+
+            for (uint8_t k = 0U; k < 18U; k++) {
+                uint32_t h = cave_hash((uint32_t)k * 41U + (uint32_t)cave_break_col * 19U +
+                                       (uint32_t)cave_geo_seed);
+                int16_t vx = (int16_t)(((int16_t)(h % 19U) - 9) * 8);
+                int16_t vy = (int16_t)(-(int16_t)(24U + ((h >> 5) % 64U)));
+                uint8_t sz = (((h >> 11) % 3U) == 0U) ? 2U : 1U;
+                uint8_t life = (uint8_t)(7U + ((h >> 13) % 7U));
+                int16_t oy = (int16_t)(cave_impact_y - (int16_t)(k % 5U) * 3);
+                if (oy < CAVE_TOP_Y + 6) {
+                    oy = CAVE_TOP_Y + 6;
+                }
+                cave_spawn_debris_locked((int16_t)(cx + (int16_t)((h >> 2) % 7U) - 3), oy, vx, vy,
+                                         sz, life);
+            }
+        }
+    } else if (cave_phase == CAVE_PHASE_SHATTER) {
+        cave_phase_tick++;
+        cave_shake_y = (cave_phase_tick == 1U) ? -1 : 0;
+        if (cave_fallen_count < CAVE_FALLS_TO_WIPE) {
+            if (cave_phase_tick >= 5U) {
+                cave_phase = CAVE_PHASE_IDLE;
+                cave_phase_tick = 0U;
+                cave_shake_y = 0;
+                cave_stal_len_q[cave_break_col] = 2U << 2;
+            }
+        } else {
+            if (cave_phase_tick >= 4U) {
+                cave_phase = CAVE_PHASE_CASCADE;
+                cave_phase_tick = 0U;
+                cave_shake_y = 0;
+            }
+        }
+    } else if (cave_phase == CAVE_PHASE_CASCADE) {
+        cave_phase_tick++;
+        bool any_remaining = false;
+        for (uint8_t c = 0U; c < CAVE_COLS; c++) {
+            uint8_t dist = (c >= cave_break_col) ? (uint8_t)(c - cave_break_col)
+                                                 : (uint8_t)(cave_break_col - c);
+            if (cave_phase_tick >= dist) {
+                if (cave_stal_len_q[c] > 0U) {
+                    uint16_t cur_px = (uint16_t)(cave_stal_len_q[c] >> 2);
+                    if (cave_phase_tick == dist && cur_px >= 6U) {
+                        uint32_t h = cave_hash((uint32_t)c * 29U + (uint32_t)cave_geo_seed);
+                        cave_spawn_debris_locked(cave_col_x[c], (int16_t)(CAVE_TOP_Y + cur_px),
+                                                 (int16_t)(((int16_t)(h % 9U) - 4) * 4), 8,
+                                                 (cur_px > 24U) ? 2U : 1U, 11U);
+                    }
+                    uint16_t drop_q = (uint16_t)(((uint32_t)cave_stal_len_q[c] * 45U + 99U) / 100U);
+                    if (drop_q < 16U) {
+                        drop_q = 16U;
+                    }
+                    cave_stal_len_q[c] =
+                        (cave_stal_len_q[c] > drop_q) ? (uint16_t)(cave_stal_len_q[c] - drop_q) : 0U;
+                }
+                if (cave_stag_len_q[c] > 0U) {
+                    uint16_t drop_q = (uint16_t)(((uint32_t)cave_stag_len_q[c] * 45U + 99U) / 100U);
+                    if (drop_q < 12U) {
+                        drop_q = 12U;
+                    }
+                    cave_stag_len_q[c] =
+                        (cave_stag_len_q[c] > drop_q) ? (uint16_t)(cave_stag_len_q[c] - drop_q) : 0U;
+                }
+                if (cave_rubble_h[c] > 0U) {
+                    uint8_t drop_r = (uint8_t)(((uint32_t)cave_rubble_h[c] * 45U + 99U) / 100U);
+                    if (drop_r < 3U) {
+                        drop_r = 3U;
+                    }
+                    cave_rubble_h[c] =
+                        (cave_rubble_h[c] > drop_r) ? (uint8_t)(cave_rubble_h[c] - drop_r) : 0U;
+                }
+            }
+            if (cave_stal_len_q[c] > 0U || cave_stag_len_q[c] > 0U || cave_rubble_h[c] > 0U) {
+                any_remaining = true;
+            }
+        }
+        for (uint8_t i = 0U; i < CAVE_MAX_DRIPS; i++) {
+            cave_drips[i].active = false;
+        }
+        bool debris_left = false;
+        for (uint8_t i = 0U; i < CAVE_MAX_DEBRIS; i++) {
+            if (cave_debris[i].active) {
+                debris_left = true;
+                break;
+            }
+        }
+        if ((!any_remaining && !debris_left) || cave_phase_tick >= 22U) {
+            cave_reset_all_locked(true, false);
+        }
+    }
+
+    cave_anim_active = cave_has_active_motion_locked();
+}
+
+static void draw_cave_background_locked(int8_t sy) {
+    /* 1. Sculpted foreground side limestone cavern walls */
+    for (int16_t y = CAVE_TOP_Y; y <= CAVE_BOT_Y; y++) {
+        int16_t lw = cave_side_wall_w(y, false);
+        int16_t rw = cave_side_wall_w(y, true);
+        keylog_canvas_draw_hline(1, y, lw, true);
+        keylog_canvas_draw_hline((int16_t)(PROC_W - 1 - rw), y, rw, true);
+        if (lw >= 5 && (((uint32_t)y + (uint32_t)cave_geo_seed) % 7U) == 0U) {
+            keylog_canvas_draw_pixel((int16_t)(2 + (y & 1)), y, false);
+        }
+        if (rw >= 5 && (((uint32_t)y + (uint32_t)cave_geo_seed * 3U) % 7U) == 0U) {
+            keylog_canvas_draw_pixel((int16_t)(PROC_W - 3 - (y & 1)), y, false);
+        }
+    }
+
+    /* 2. Recessed 2nd-layer cavern vault & jagged Bayer-stippled side shadows */
+    for (int16_t y = CAVE_TOP_Y + 2; y < CAVE_BOT_Y - 2; y++) {
+        int16_t dy_top = (int16_t)(y - CAVE_TOP_Y);
+        int16_t dy_bot = (int16_t)(CAVE_BOT_Y - y);
+        uint32_t seg = (uint32_t)y / 5U;
+
+        uint32_t h_l = cave_hash(seg * 41U + 19U + (uint32_t)cave_geo_seed * 7U);
+        uint32_t depth_l = 13U + (h_l % 7U);
+        if (dy_top < 38) {
+            uint32_t d = (uint32_t)(38 - dy_top);
+            depth_l += (d * d) / 42U;
+        }
+        if (dy_bot < 26) {
+            uint32_t d = (uint32_t)(26 - dy_bot);
+            depth_l += (d * d) / 48U;
+        }
+        if (depth_l > 44U) {
+            depth_l = 44U;
+        }
+
+        uint32_t h_r = cave_hash(seg * 53U + 89U + (uint32_t)cave_geo_seed * 11U);
+        uint32_t depth_r = 13U + (h_r % 7U);
+        if (dy_top < 36) {
+            uint32_t d = (uint32_t)(36 - dy_top);
+            depth_r += (d * d) / 44U;
+        }
+        if (dy_bot < 28) {
+            uint32_t d = (uint32_t)(28 - dy_bot);
+            depth_r += (d * d) / 46U;
+        }
+        if (depth_r > 42U) {
+            depth_r = 42U;
+        }
+
+        for (int16_t x = 3; x < (int16_t)depth_l; x++) {
+            int16_t edge_dist = (int16_t)((int16_t)depth_l - x);
+            if (edge_dist <= 2) {
+                if ((((x + y) & 1) == 0) && ((y & 1) == 0)) {
+                    keylog_canvas_draw_pixel(x, y, true);
+                }
+            } else if (edge_dist <= 9) {
+                if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
+                    keylog_canvas_draw_pixel(x, y, true);
+                }
+            } else {
+                if (((x & 1) == 0) && ((y & 1) == 0)) {
+                    keylog_canvas_draw_pixel(x, y, true);
+                }
+            }
+        }
+
+        int16_t right_edge = (int16_t)(PROC_W - 1 - (int16_t)depth_r);
+        for (int16_t x = PROC_W - 4; x >= right_edge; x--) {
+            int16_t edge_dist = (int16_t)(x - right_edge);
+            if (edge_dist <= 2) {
+                if ((((x + y) & 1) == 0) && ((y & 1) == 0)) {
+                    keylog_canvas_draw_pixel(x, y, true);
+                }
+            } else if (edge_dist <= 9) {
+                if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
+                    keylog_canvas_draw_pixel(x, y, true);
+                }
+            } else {
+                if (((x & 1) == 0) && ((y & 1) == 0)) {
+                    keylog_canvas_draw_pixel(x, y, true);
+                }
+            }
+        }
+    }
+
+    /* 3. Recessed upper ceiling cavern shadow band */
+    for (int16_t x = 22; x < PROC_W - 22; x++) {
+        uint32_t h_c = cave_hash(((uint32_t)x >> 3) * 31U + (uint32_t)cave_geo_seed * 13U);
+        int16_t band_depth = (int16_t)(8U + (h_c % 7U) + (((uint32_t)x % 17U < 6U) ? 2U : 0U));
+        for (int16_t dy = 3; dy < band_depth; dy++) {
+            int16_t y = (int16_t)(CAVE_TOP_Y + dy);
+            if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
+                keylog_canvas_draw_pixel(x, y, true);
+            }
+        }
+    }
+
+    /* 4. Distant background ghost stalactite silhouettes */
+    static const int16_t ghost_cols[2][2] = {{42, 24}, {102, 20}};
+    for (uint8_t g = 0U; g < 2U; g++) {
+        int16_t gx = ghost_cols[g][0];
+        int16_t glen = ghost_cols[g][1];
+        for (int16_t dy = 0; dy < glen; dy++) {
+            int16_t y = (int16_t)(CAVE_TOP_Y + 4 + dy);
+            int16_t hw = (int16_t)((3 * (glen - dy)) / glen);
+            for (int16_t dx = (int16_t)(-hw); dx <= hw; dx++) {
+                int16_t px = (int16_t)(gx + dx);
+                if (((y & 3) == 0 && (px & 3) == 0) || ((y & 3) == 2 && (px & 3) == 2)) {
+                    keylog_canvas_draw_pixel(px, y, true);
+                }
+            }
+        }
+    }
+
+    /* 5. Damp subterranean water puddle glints along floor pockets */
+    static const int16_t puddles[4][2] = {{18, 11}, {58, 13}, {96, 12}, {116, 8}};
+    int16_t py = (int16_t)(CAVE_BOT_Y - 4 + sy);
+    for (uint8_t i = 0U; i < 4U; i++) {
+        int16_t px = puddles[i][0];
+        int16_t plen = puddles[i][1];
+        for (int16_t dx = 0; dx < plen; dx = (int16_t)(dx + 4)) {
+            keylog_canvas_draw_pixel((int16_t)(px + dx), py, true);
+            if (dx + 1 < plen) {
+                keylog_canvas_draw_pixel((int16_t)(px + dx + 1), py, true);
+            }
+        }
+    }
+}
+
+static void draw_cave_stalactite_locked(uint8_t col, int16_t orig_len, int16_t y_origin,
+                                        int16_t dy_start, int16_t x_shift, bool show_bead) {
+    if (orig_len <= 0) {
+        return;
+    }
+    uint8_t seed = cave_col_seed[col];
+    uint32_t base_hw = (orig_len < 6) ? 2U : (3U + (uint32_t)orig_len / 14U);
+    if (base_hw > 8U) {
+        base_hw = 8U;
+    }
+    uint32_t den = (orig_len > 1) ? (uint32_t)(orig_len - 1) : 1U;
+    uint32_t den2 = den * den;
+
+    for (int16_t dy = dy_start; dy < orig_len; dy++) {
+        int16_t py = (int16_t)(y_origin + (dy - dy_start));
+        if (py < CAVE_TOP_Y || py >= CAVE_BOT_Y) {
+            continue;
+        }
+        int16_t cx = (int16_t)(cave_stal_center_x(col, dy, orig_len) + x_shift);
+        uint32_t num = (uint32_t)(orig_len - 1 - dy);
+        uint32_t hw = (base_hw * (55U * num * den + 45U * num * num) + 50U * den2) / (100U * den2);
+
+        if (dy == 0) {
+            hw = (hw + 2U > 9U) ? 9U : (hw + 2U);
+        } else if (dy == 1) {
+            hw = (hw + 1U > 9U) ? 9U : (hw + 1U);
+        }
+
+        int16_t left_w = (int16_t)hw;
+        int16_t right_w = (int16_t)hw;
+        if (dy >= 2 && dy < orig_len - 2 && hw >= 1U) {
+            uint32_t seg = ((uint32_t)dy + (seed & 3U)) / 4U;
+            uint32_t h = cave_hash((uint32_t)seed * 37U + seg * 13U);
+            if ((h & 3U) == 0U && left_w < 9) {
+                left_w++;
+            }
+            if (((h >> 2) & 3U) == 0U && right_w < 9) {
+                right_w++;
+            }
+            if (((h >> 4) & 7U) == 0U && left_w > 1) {
+                left_w--;
+            }
+        }
+
+        if (dy == orig_len - 1) {
+            left_w = 0;
+            right_w = 0;
+        } else if (dy == orig_len - 2 && orig_len >= 4) {
+            if (left_w > 1) {
+                left_w = 1;
+            }
+            int16_t rcap = (int16_t)(seed & 1U);
+            if (right_w > rcap) {
+                right_w = rcap;
+            }
+        }
+
+        int16_t x0 = (int16_t)(cx - left_w);
+        int16_t x1 = (int16_t)(cx + right_w);
+        if (x0 < 1) {
+            x0 = 1;
+        }
+        if (x1 > PROC_W - 2) {
+            x1 = PROC_W - 2;
+        }
+        keylog_canvas_draw_hline(x0, py, (int16_t)(x1 - x0 + 1), true);
+
+        if ((x1 - x0) >= 4 && dy >= 2 && dy < orig_len - 3) {
+            uint32_t phase = ((uint32_t)dy + seed) % 5U;
+            if (phase == 0U || phase == 1U) {
+                keylog_canvas_draw_pixel((int16_t)(x0 + 1), py, false);
+            }
+            if ((x1 - x0) >= 9 && (((uint32_t)dy + (uint32_t)seed * 2U) % 7U) == 0U) {
+                keylog_canvas_draw_pixel((int16_t)(x1 - 2), py, false);
+            }
+        }
+    }
+
+    if (show_bead && orig_len >= (int16_t)CAVE_MIN_DRIP_LEN && cave_phase == CAVE_PHASE_IDLE) {
+        if ((uint16_t)cave_drip_accum[col] * 3U >= CAVE_DRIP_EVERY * 2U) {
+            int16_t tip_x = (int16_t)(cave_stal_center_x(col, (int16_t)(orig_len - 1), orig_len) +
+                                      x_shift);
+            int16_t tip_y = (int16_t)(y_origin + (orig_len - dy_start));
+            if (tip_y >= CAVE_TOP_Y && tip_y < CAVE_BOT_Y - 1) {
+                keylog_canvas_draw_pixel(tip_x, tip_y, true);
+            }
+        }
+    }
+}
+
+static void draw_cave_rubble_pile_locked(uint8_t col, uint8_t height, int8_t y_shift) {
+    if (height == 0U) {
+        return;
+    }
+    int16_t cx = cave_col_x[col];
+    uint8_t seed = (uint8_t)(cave_col_seed[col] ^ 0xA5U);
+    int16_t half_span = (int16_t)(7U + ((uint16_t)height * 3U) / 4U);
+    if (half_span > 16) {
+        half_span = 16;
+    }
+    int16_t base_y = (int16_t)(CAVE_BOT_Y - 1 + y_shift);
+
+    for (int16_t dx = (int16_t)(-half_span); dx <= half_span; dx++) {
+        int16_t px = (int16_t)(cx + dx);
+        if (px <= 1 || px >= PROC_W - 2) {
+            continue;
+        }
+        int16_t adx = (dx < 0) ? (int16_t)(-dx) : dx;
+        int16_t slope_h = (int16_t)(((int16_t)height * (half_span - adx)) / half_span);
+        uint32_t h = cave_hash((uint32_t)seed * 19U + (uint32_t)(dx + 32) * 7U);
+        int16_t jag = (adx < half_span - 2) ? ((int16_t)(h % 3U) - 1) : 0;
+        int16_t col_h = (int16_t)(slope_h + jag);
+        if (col_h < 1) {
+            col_h = 1;
+        }
+        int16_t top_y = (int16_t)(base_y - col_h + 1);
+        if (top_y < CAVE_TOP_Y + 4) {
+            top_y = CAVE_TOP_Y + 4;
+        }
+        keylog_canvas_draw_vline(px, top_y, (int16_t)(base_y - top_y + 1), true);
+
+        for (int16_t py = (int16_t)(top_y + 2); py < base_y - 1; py = (int16_t)(py + 3)) {
+            if ((((uint32_t)px + (uint32_t)py * 2U + seed) % 5U) == 0U) {
+                keylog_canvas_draw_pixel(px, py, false);
+            }
+        }
+    }
+
+    int16_t chip_offsets[4] = {(int16_t)(-half_span - 3), (int16_t)(-half_span - 1),
+                               (int16_t)(half_span + 1), (int16_t)(half_span + 3)};
+    for (uint8_t i = 0U; i < 4U; i++) {
+        int16_t px = (int16_t)(cx + chip_offsets[i]);
+        if (px <= 2 || px >= PROC_W - 3) {
+            continue;
+        }
+        int16_t py = (int16_t)(CAVE_BOT_Y - cave_floor_crust(px) + y_shift);
+        if (py > CAVE_TOP_Y + 4 && py < CAVE_BOT_Y) {
+            if (i == 1U || i == 2U) {
+                keylog_canvas_fill_rect(px, (int16_t)(py - 1), 2, 2, true);
+            } else {
+                keylog_canvas_draw_pixel(px, py, true);
+            }
+        }
+    }
+}
+
+static void draw_cave_stalagmite_locked(uint8_t col, int16_t len, int8_t y_shift) {
+    if (len <= 0) {
+        return;
+    }
+    int16_t cx = cave_col_x[col];
+    uint8_t seed = (uint8_t)(cave_col_seed[col] ^ 0x5AU);
+    uint8_t rh = cave_rubble_h[col];
+    int16_t total_h = (int16_t)((int16_t)rh + len);
+
+    uint32_t base_hw;
+    if (rh > 0U) {
+        uint32_t rubble_span = 7U + ((uint32_t)rh * 3U) / 4U;
+        if (rubble_span > 16U) {
+            rubble_span = 16U;
+        }
+        base_hw = (rubble_span * 3U) / 4U;
+        if (base_hw < 5U) {
+            base_hw = 5U;
+        } else if (base_hw > 11U) {
+            base_hw = 11U;
+        }
+    } else {
+        base_hw = (len < 5) ? 2U : (3U + (uint32_t)len / 11U);
+        if (base_hw > 8U) {
+            base_hw = 8U;
+        }
+    }
+
+    uint32_t den = (total_h > 1) ? (uint32_t)(total_h - 1) : 1U;
+    uint32_t den2 = den * den;
+    int16_t base_y = (int16_t)(CAVE_BOT_Y - 1 + y_shift);
+
+    for (int16_t dy = 0; dy < total_h; dy++) {
+        int16_t py = (int16_t)(base_y - dy);
+        if (py < CAVE_TOP_Y || py >= CAVE_BOT_Y) {
+            continue;
+        }
+        uint32_t num = (uint32_t)(total_h - 1 - dy);
+        uint32_t hw;
+        if (rh > 0U) {
+            hw = (base_hw * (125U * num * den - 25U * num * num) + 50U * den2) / (100U * den2);
+        } else {
+            hw = (base_hw * (140U * num * den - 40U * num * num) + 50U * den2) / (100U * den2);
+        }
+        if (dy == 0 && rh == 0U && hw < 9U) {
+            hw++;
+        }
+
+        int16_t left_w = (int16_t)hw;
+        int16_t right_w = (int16_t)hw;
+        if (dy >= 1 && dy < total_h - 2 && hw >= 1U) {
+            uint32_t seg = ((uint32_t)dy + (seed & 3U)) / 4U;
+            uint32_t h = cave_hash((uint32_t)seed * 43U + seg * 17U);
+            if ((h & 3U) == 0U && left_w < 12) {
+                left_w++;
+            }
+            if (((h >> 2) & 3U) == 0U && right_w < 12) {
+                right_w++;
+            }
+        }
+
+        if (dy == total_h - 1) {
+            left_w = (total_h >= 6) ? 1 : 0;
+            right_w = (total_h >= 12) ? 1 : 0;
+        }
+
+        int16_t x0 = (int16_t)(cx - left_w);
+        int16_t x1 = (int16_t)(cx + right_w);
+        if (x0 < 1) {
+            x0 = 1;
+        }
+        if (x1 > PROC_W - 2) {
+            x1 = PROC_W - 2;
+        }
+        keylog_canvas_draw_hline(x0, py, (int16_t)(x1 - x0 + 1), true);
+
+        if (rh > 0U && dy < (int16_t)rh - 1) {
+            if (((uint32_t)dy % 3U) == 1U) {
+                uint8_t rseed = (uint8_t)(cave_col_seed[col] ^ 0xA5U);
+                for (int16_t px = (int16_t)(x0 + 1); px < x1; px++) {
+                    if ((((uint32_t)px + (uint32_t)py * 2U + rseed) % 6U) == 0U) {
+                        keylog_canvas_draw_pixel(px, py, false);
+                    }
+                }
+            }
+        } else if ((x1 - x0) >= 4 && dy >= 2 && dy < total_h - 2 &&
+                   (((uint32_t)dy + seed) % 4U) == 0U) {
+            keylog_canvas_draw_pixel((int16_t)(x0 + 1), py, false);
+        }
+    }
+}
+
+static void draw_cave_bat_locked(void) {
+    if (!cave_bat.active) {
+        return;
+    }
+    uint8_t pose_idx = cave_bat_cycle[(cave_bat.tick >> 1) & 3U];
+    const uint16_t *sprite = cave_bat_sprites[pose_idx];
+    int16_t bx = cave_bat.x;
+    int16_t by = (int16_t)(cave_bat.y_base + cave_bat_swoop_dy[cave_bat.tick & 7U]);
+
+    /* Pass 1: tight 1px background halo around lit bat pixels for rock contrast */
+    for (int16_t r = 0; r < 7; r++) {
+        uint16_t bits = sprite[r];
+        if (bits == 0U) {
+            continue;
+        }
+        for (int16_t c = 0; c < 13; c++) {
+            if (bits & (uint16_t)(0x1000U >> c)) {
+                int16_t px = (int16_t)(bx + c);
+                int16_t py = (int16_t)(by + r);
+                if (px >= 1 && px < PROC_W - 1) {
+                    if (py - 1 >= CAVE_TOP_Y && py - 1 < CAVE_BOT_Y) {
+                        keylog_canvas_draw_pixel(px, (int16_t)(py - 1), false);
+                    }
+                    if (py + 1 >= CAVE_TOP_Y && py + 1 < CAVE_BOT_Y) {
+                        keylog_canvas_draw_pixel(px, (int16_t)(py + 1), false);
+                    }
+                }
+                if (py >= CAVE_TOP_Y && py < CAVE_BOT_Y) {
+                    if (px - 1 >= 1 && px - 1 < PROC_W - 1) {
+                        keylog_canvas_draw_pixel((int16_t)(px - 1), py, false);
+                    }
+                    if (px + 1 >= 1 && px + 1 < PROC_W - 1) {
+                        keylog_canvas_draw_pixel((int16_t)(px + 1), py, false);
+                    }
+                }
+            }
+        }
+    }
+
+    /* Pass 2: crisp foreground bat silhouette */
+    for (int16_t r = 0; r < 7; r++) {
+        uint16_t bits = sprite[r];
+        if (bits == 0U) {
+            continue;
+        }
+        for (int16_t c = 0; c < 13; c++) {
+            if (bits & (uint16_t)(0x1000U >> c)) {
+                int16_t px = (int16_t)(bx + c);
+                int16_t py = (int16_t)(by + r);
+                if (px >= 1 && px < PROC_W - 1 && py >= CAVE_TOP_Y && py < CAVE_BOT_Y) {
+                    keylog_canvas_draw_pixel(px, py, true);
+                }
+            }
+        }
+    }
+}
+
+static void render_cave_formations_locked(void) {
+    cave_ensure_init_locked();
+    keylog_canvas_draw_rect(0, 0, PROC_W, PROC_H, true);
+
+    /* Protected minimal status HUD (y=0..16, never obscured by cave formations) */
+    draw_bt_dots(4, 7, cached_bt_idx, cached_bt_conn, 4);
+
+    char lbuf[10];
+    char rbuf[8];
+    snprintf(lbuf, sizeof(lbuf), "L%u%s", cached_bat_l, cached_chg_l ? "+" : "");
+    snprintf(rbuf, sizeof(rbuf), "R%u", cached_bat_r);
+    draw_text_5x7(lbuf, 36, 5, true);
+    draw_text_5x7(rbuf, (int16_t)(36 + (int16_t)strlen(lbuf) * 6 + 3), 5, true);
+
+    const char *lname = get_layer_full_name(cached_layer);
+    int16_t ltext_w = (int16_t)(strlen(lname) * 6U - 1U);
+    int16_t bw = (int16_t)(ltext_w + 6);
+    int16_t bx = (int16_t)(PROC_W - 3 - bw);
+    keylog_canvas_fill_rect(bx, 3, bw, 11, true);
+    draw_text_5x7(lname, (int16_t)(bx + 3), 5, false);
+    keylog_canvas_draw_hline(1, 16, PROC_W - 2, true);
+
+    /* Cave chamber (x=1..142, y=17..166) */
+    int8_t sy = cave_shake_y;
+    draw_cave_background_locked(sy);
+
+    /* Organic vaulted ceiling crust */
+    for (int16_t x = 1; x < PROC_W - 1; x++) {
+        int16_t depth = cave_ceil_crust(x);
+        keylog_canvas_draw_vline(x, CAVE_TOP_Y, depth, true);
+        if (depth >= 4 && (((uint32_t)x + (uint32_t)cave_geo_seed) % 7U) == 0U) {
+            keylog_canvas_draw_pixel(x, CAVE_TOP_Y + 1, false);
+        }
+        if (depth >= 7 && (((uint32_t)x + (uint32_t)cave_geo_seed * 2U) % 6U) == 0U) {
+            keylog_canvas_draw_pixel(x, CAVE_TOP_Y + 4, false);
+        }
+    }
+
+    /* Organic floor crust */
+    for (int16_t x = 1; x < PROC_W - 1; x++) {
+        int16_t depth = cave_floor_crust(x);
+        int16_t y_top = (int16_t)(CAVE_BOT_Y - depth + 1 + sy);
+        if (y_top > CAVE_BOT_Y) {
+            y_top = CAVE_BOT_Y;
+        }
+        int16_t h = (int16_t)(CAVE_BOT_Y - y_top + 1);
+        if (h > 0) {
+            keylog_canvas_draw_vline(x, y_top, h, true);
+        }
+        if (depth >= 4 && (((uint32_t)x + (uint32_t)cave_geo_seed * 3U) % 9U) == 0U) {
+            keylog_canvas_draw_pixel(x, CAVE_BOT_Y - 1, false);
+        }
+    }
+
+    /* 7 column-mapped stalactites */
+    static const int8_t wobble_table[7] = {0, -1, 1, -1, 1, -1, 0};
+    for (uint8_t c = 0U; c < CAVE_COLS; c++) {
+        int16_t len_px = (int16_t)(cave_stal_len_q[c] >> 2);
+        if (len_px <= 0) {
+            continue;
+        }
+        if (cave_phase == CAVE_PHASE_CRACK && c == cave_break_col) {
+            draw_cave_stalactite_locked(c, (len_px < 3) ? len_px : 3, CAVE_TOP_Y, 0, 0, false);
+            uint8_t wt_idx = (cave_phase_tick < 7U) ? cave_phase_tick : 6U;
+            draw_cave_stalactite_locked(c, len_px, CAVE_TOP_Y + 3, 3, wobble_table[wt_idx], false);
+            int16_t cx = cave_col_x[c];
+            int16_t crack_w = (int16_t)(4 + len_px / 14);
+            if (crack_w > 9) {
+                crack_w = 9;
+            }
+            int16_t widen = (cave_phase_tick >= 4U) ? 2 : 1;
+            for (int16_t dx = (int16_t)(-crack_w); dx <= crack_w; dx++) {
+                int16_t px = (int16_t)(cx + dx);
+                int16_t cy = (int16_t)(CAVE_TOP_Y + 3 +
+                                       ((((uint32_t)(dx + 16) + cave_col_seed[c]) & 1U) ? 0 : 1));
+                for (int16_t k = 0; k < widen; k++) {
+                    keylog_canvas_draw_pixel(px, (int16_t)(cy + k), false);
+                }
+            }
+        } else {
+            draw_cave_stalactite_locked(c, len_px, CAVE_TOP_Y, 0, 0, true);
+        }
+    }
+
+    /* Detached falling stalactite */
+    if (cave_phase == CAVE_PHASE_FALL) {
+        int16_t fall_top_y = (int16_t)(cave_fall_y_fp / 16);
+        draw_cave_stalactite_locked(cave_break_col, (int16_t)cave_fall_orig_len, fall_top_y, 3, 0,
+                                    false);
+        int16_t cx = cave_col_x[cave_break_col];
+        keylog_canvas_draw_pixel((int16_t)(cx - 2), fall_top_y, false);
+        keylog_canvas_draw_pixel((int16_t)(cx + 1), fall_top_y, false);
+    }
+
+    /* Persistent rubble piles (Falls #1 and #2 stay on floor until Fall #3 wipes cave) */
+    for (uint8_t c = 0U; c < CAVE_COLS; c++) {
+        if (cave_rubble_h[c] > 0U) {
+            draw_cave_rubble_pile_locked(c, cave_rubble_h[c], sy);
+        }
+    }
+
+    /* 7 column-mapped stalagmites (seamless wide foundation if rubble pile exists in column) */
+    for (uint8_t c = 0U; c < CAVE_COLS; c++) {
+        int16_t len_px = (int16_t)(cave_stag_len_q[c] >> 2);
+        if (len_px > 0) {
+            draw_cave_stalagmite_locked(c, len_px, sy);
+        }
+    }
+
+    /* Impact shatter shockwave arc */
+    if (cave_phase == CAVE_PHASE_SHATTER && cave_phase_tick <= 2U) {
+        int16_t cx = cave_col_x[cave_break_col];
+        int16_t iy = (cave_impact_y > CAVE_BOT_Y - 2) ? (CAVE_BOT_Y - 2) : cave_impact_y;
+        int16_t rad = (int16_t)(5 + (int16_t)cave_phase_tick * 6);
+        for (int16_t dx = (int16_t)(-rad); dx <= rad; dx = (int16_t)(dx + 2)) {
+            int16_t px = (int16_t)(cx + dx);
+            if (px <= 1 || px >= PROC_W - 2) {
+                continue;
+            }
+            int16_t adx = (dx < 0) ? (int16_t)(-dx) : dx;
+            int16_t arc_h = (int16_t)((rad - adx) / 2);
+            int16_t py = (int16_t)(iy - arc_h);
+            if (py < CAVE_TOP_Y + 1) {
+                py = CAVE_TOP_Y + 1;
+            }
+            keylog_canvas_draw_pixel(px, py, true);
+        }
+        if (cave_phase_tick == 0U) {
+            int16_t lx = (cx - 9 < 2) ? 2 : (int16_t)(cx - 9);
+            int16_t ty = (iy - 7 < CAVE_TOP_Y + 1) ? (CAVE_TOP_Y + 1) : (int16_t)(iy - 7);
+            keylog_canvas_draw_hline(lx, (int16_t)(iy - 1), 19, true);
+            keylog_canvas_draw_vline(cx, ty, (int16_t)(iy - ty), true);
+        }
+    }
+
+    /* Falling symmetric droplets & 2-frame splash crowns */
+    for (uint8_t i = 0U; i < CAVE_MAX_DRIPS; i++) {
+        const struct cave_drip *d = &cave_drips[i];
+        if (!d->active) {
+            continue;
+        }
+        if (d->splash > 0U) {
+            int16_t ix = d->x;
+            int16_t iy = d->impact_y;
+            if (d->splash == 2U) {
+                keylog_canvas_draw_pixel((int16_t)(ix - 2), (int16_t)(iy - 1), true);
+                keylog_canvas_draw_pixel((int16_t)(ix + 2), (int16_t)(iy - 1), true);
+                keylog_canvas_draw_pixel((int16_t)(ix - 1), (int16_t)(iy - 2), true);
+                keylog_canvas_draw_pixel((int16_t)(ix + 1), (int16_t)(iy - 2), true);
+            } else {
+                keylog_canvas_draw_pixel((int16_t)(ix - 3), (int16_t)(iy - 2), true);
+                keylog_canvas_draw_pixel((int16_t)(ix + 3), (int16_t)(iy - 2), true);
+            }
+        } else {
+            int16_t py = (int16_t)(d->y_fp / 16);
+            if (py >= CAVE_TOP_Y && py < CAVE_BOT_Y - 1) {
+                if (d->vy_fp >= 40) {
+                    keylog_canvas_draw_pixel(d->x, (int16_t)(py - 2), true);
+                    keylog_canvas_draw_pixel(d->x, (int16_t)(py - 1), true);
+                    keylog_canvas_draw_pixel(d->x, py, true);
+                } else {
+                    keylog_canvas_fill_rect(d->x, (int16_t)(py - 1), 2, 2, true);
+                }
+            }
+        }
+    }
+
+    /* Airborne rock/dust debris chunks */
+    for (uint8_t i = 0U; i < CAVE_MAX_DEBRIS; i++) {
+        const struct cave_debris *p = &cave_debris[i];
+        if (!p->active) {
+            continue;
+        }
+        int16_t px = (int16_t)(p->x_fp / 16);
+        int16_t py = (int16_t)(p->y_fp / 16);
+        if (px >= 1 && px < PROC_W - 1 && py >= CAVE_TOP_Y && py < CAVE_BOT_Y) {
+            if (p->size == 2U) {
+                keylog_canvas_fill_rect(px, py, 2, 2, true);
+            } else {
+                keylog_canvas_draw_pixel(px, py, true);
+            }
+        }
+    }
+
+    /* Swooping cave bat */
+    draw_cave_bat_locked();
+
+    /* Subtle PAUSE indicator only when Mouse layer pauses active animation */
+    if (cached_layer == 4U && cave_anim_active) {
+        keylog_canvas_fill_rect(PROC_W - 41, PROC_H - 12, 39, 10, false);
+        keylog_canvas_draw_rect(PROC_W - 41, PROC_H - 12, 39, 10, true);
+        draw_text_5x7("PAUSE", PROC_W - 36, PROC_H - 10, true);
+    }
+}
+#endif /* SCREEN_ENABLE_CAVE_FORMATIONS */
+
+/* ---------------------------------------------------------------------------
  * Master render + event-driven timer orchestration (Display Work Queue)
  * --------------------------------------------------------------------------- */
 static void proc_render_active_locked(void) {
@@ -1123,6 +2367,11 @@ static void proc_render_active_locked(void) {
         render_heatmap_36_locked();
         break;
 #endif
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+    case PROC_MODE_CAVE_FORMATIONS:
+        render_cave_formations_locked();
+        break;
+#endif
     default:
         break;
     }
@@ -1140,6 +2389,9 @@ static void proc_cancel_all_timers(void) {
 #endif
 #ifdef SCREEN_ENABLE_FALLING_SAND
     k_work_cancel_delayable(&sand_tick_work);
+#endif
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+    k_work_cancel_delayable(&cave_tick_work);
 #endif
 }
 
@@ -1176,6 +2428,14 @@ static void proc_sync_timers_locked(void) {
         k_work_schedule_for_queue(zmk_display_work_q(), &sand_tick_work, K_MSEC(SAND_TICK_MS));
     } else {
         k_work_cancel_delayable(&sand_tick_work);
+    }
+#endif
+
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+    if (active_mode == PROC_MODE_CAVE_FORMATIONS && cave_anim_active) {
+        k_work_schedule_for_queue(zmk_display_work_q(), &cave_tick_work, K_MSEC(CAVE_TICK_MS));
+    } else {
+        k_work_cancel_delayable(&cave_tick_work);
     }
 #endif
 }
@@ -1269,6 +2529,22 @@ static void sand_tick_work_cb(struct k_work *work) {
 }
 #endif
 
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+static void cave_tick_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    k_mutex_lock(&proc_mutex, K_FOREVER);
+    if (active_mode == PROC_MODE_CAVE_FORMATIONS && !proc_paused && cave_anim_active) {
+        cave_tick_locked();
+        proc_render_active_locked();
+        if (cave_anim_active && zmk_display_is_initialized()) {
+            k_work_reschedule_for_queue(zmk_display_work_q(), &cave_tick_work,
+                                        K_MSEC(CAVE_TICK_MS));
+        }
+    }
+    k_mutex_unlock(&proc_mutex);
+}
+#endif
+
 /* ---------------------------------------------------------------------------
  * ZMK Event Listeners (Lightweight: update state structs & schedule redraw)
  * --------------------------------------------------------------------------- */
@@ -1347,6 +2623,10 @@ static int proc_position_listener(const zmk_event_t *eh) {
             heat_max_count = heat_counts[idx36];
         }
         heat_down[idx36] = 1U;
+#endif
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+        bool is_thumb = ((idx36 >= 15 && idx36 <= 17) || (idx36 >= 33 && idx36 <= 35));
+        cave_on_key_locked(idx36_to_col7[idx36], is_thumb, idx36 >= 18);
 #endif
         need_redraw = (active_canvas != NULL && active_mode < PROC_MODE_COUNT);
     } else {
@@ -1451,7 +2731,18 @@ enum procedural_theme_result procedural_handle_toggle_theme(bool dark_mode) {
                 res = PROC_THEME_RESET;
             } else
 #endif
+#ifdef SCREEN_ENABLE_CAVE_FORMATIONS
+            if (is_double_tap && active_mode == PROC_MODE_CAVE_FORMATIONS) {
+                cave_reset_all_locked(true, false);
+                last_theme_tap_ms = 0;
+                last_theme_tap_mode = PROC_MODE_COUNT;
+                proc_render_active_locked();
+                proc_sync_timers_locked();
+                res = PROC_THEME_RESET;
+            } else
+#endif
             {
+                ARG_UNUSED(is_double_tap);
                 last_theme_tap_ms = now_ms;
                 last_theme_tap_mode = active_mode;
                 proc_render_active_locked();
