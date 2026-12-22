@@ -237,6 +237,22 @@ void keylog_canvas_fill_rect(int16_t x, int16_t y, int16_t w, int16_t h, bool on
     }
 }
 
+void keylog_canvas_save_rows_1bit(uint8_t *dst, int16_t y_start, int16_t row_count) {
+    if (dst == NULL || y_start < 0 || row_count <= 0 || (y_start + row_count) > CANVAS_H) {
+        return;
+    }
+    size_t offset = CANVAS_PALETTE_BYTES + (size_t)y_start * CANVAS_STRIDE;
+    memcpy(dst, &keylog_canvas_buf[offset], (size_t)row_count * CANVAS_STRIDE);
+}
+
+void keylog_canvas_restore_rows_1bit(const uint8_t *src, int16_t y_start, int16_t row_count) {
+    if (src == NULL || y_start < 0 || row_count <= 0 || (y_start + row_count) > CANVAS_H) {
+        return;
+    }
+    size_t offset = CANVAS_PALETTE_BYTES + (size_t)y_start * CANVAS_STRIDE;
+    memcpy(&keylog_canvas_buf[offset], src, (size_t)row_count * CANVAS_STRIDE);
+}
+
 void keylog_canvas_draw_glyph(const lv_font_t *font, int16_t x, int16_t y, uint32_t cp,
                               uint8_t scale, bool inverted) {
     if (font == NULL) {

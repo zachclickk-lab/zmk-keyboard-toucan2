@@ -515,6 +515,13 @@ static int8_t cave_shake_y = 0;
 static uint8_t cave_fallen_count = 0U;
 static uint8_t cave_bat_key_count = 0U;
 static bool cave_anim_active = false;
+static int64_t cave_last_tick_ms = 0;
+
+/* Cached static cavern background (rows CAVE_TOP_Y..CAVE_BOT_Y, 150 * 18 = 2,700 B RAM) */
+#define CAVE_BG_ROWS (CAVE_BOT_Y - CAVE_TOP_Y + 1)
+static uint8_t cave_bg_cache[CAVE_BG_ROWS * ((PROC_W + 7U) / 8U)];
+static bool cave_bg_cache_valid = false;
+static uint16_t cave_bg_cache_seed = 0U;
 #endif /* SCREEN_ENABLE_CAVE_FORMATIONS */
 
 /* Forward declarations for work items */
@@ -1708,120 +1715,143 @@ static void cave_tick_locked(void) {
 }
 
 static void draw_cave_background_locked(int8_t sy) {
-    /* 1. Sculpted foreground side limestone cavern walls */
-    for (int16_t y = CAVE_TOP_Y; y <= CAVE_BOT_Y; y++) {
-        int16_t lw = cave_side_wall_w(y, false);
-        int16_t rw = cave_side_wall_w(y, true);
-        keylog_canvas_draw_hline(1, y, lw, true);
-        keylog_canvas_draw_hline((int16_t)(PROC_W - 1 - rw), y, rw, true);
-        if (lw >= 5 && (((uint32_t)y + (uint32_t)cave_geo_seed) % 7U) == 0U) {
-            keylog_canvas_draw_pixel((int16_t)(2 + (y & 1)), y, false);
-        }
-        if (rw >= 5 && (((uint32_t)y + (uint32_t)cave_geo_seed * 3U) % 7U) == 0U) {
-            keylog_canvas_draw_pixel((int16_t)(PROC_W - 3 - (y & 1)), y, false);
-        }
-    }
-
-    /* 2. Recessed 2nd-layer cavern vault & jagged Bayer-stippled side shadows */
-    for (int16_t y = CAVE_TOP_Y + 2; y < CAVE_BOT_Y - 2; y++) {
-        int16_t dy_top = (int16_t)(y - CAVE_TOP_Y);
-        int16_t dy_bot = (int16_t)(CAVE_BOT_Y - y);
-        uint32_t seg = (uint32_t)y / 5U;
-
-        uint32_t h_l = cave_hash(seg * 41U + 19U + (uint32_t)cave_geo_seed * 7U);
-        uint32_t depth_l = 13U + (h_l % 7U);
-        if (dy_top < 38) {
-            uint32_t d = (uint32_t)(38 - dy_top);
-            depth_l += (d * d) / 42U;
-        }
-        if (dy_bot < 26) {
-            uint32_t d = (uint32_t)(26 - dy_bot);
-            depth_l += (d * d) / 48U;
-        }
-        if (depth_l > 44U) {
-            depth_l = 44U;
+    if (!cave_bg_cache_valid || cave_bg_cache_seed != cave_geo_seed) {
+        /* 1. Sculpted foreground side limestone cavern walls */
+        for (int16_t y = CAVE_TOP_Y; y <= CAVE_BOT_Y; y++) {
+            int16_t lw = cave_side_wall_w(y, false);
+            int16_t rw = cave_side_wall_w(y, true);
+            keylog_canvas_draw_hline(1, y, lw, true);
+            keylog_canvas_draw_hline((int16_t)(PROC_W - 1 - rw), y, rw, true);
+            if (lw >= 5 && (((uint32_t)y + (uint32_t)cave_geo_seed) % 7U) == 0U) {
+                keylog_canvas_draw_pixel((int16_t)(2 + (y & 1)), y, false);
+            }
+            if (rw >= 5 && (((uint32_t)y + (uint32_t)cave_geo_seed * 3U) % 7U) == 0U) {
+                keylog_canvas_draw_pixel((int16_t)(PROC_W - 3 - (y & 1)), y, false);
+            }
         }
 
-        uint32_t h_r = cave_hash(seg * 53U + 89U + (uint32_t)cave_geo_seed * 11U);
-        uint32_t depth_r = 13U + (h_r % 7U);
-        if (dy_top < 36) {
-            uint32_t d = (uint32_t)(36 - dy_top);
-            depth_r += (d * d) / 44U;
-        }
-        if (dy_bot < 28) {
-            uint32_t d = (uint32_t)(28 - dy_bot);
-            depth_r += (d * d) / 46U;
-        }
-        if (depth_r > 42U) {
-            depth_r = 42U;
-        }
+        /* 2. Recessed 2nd-layer cavern vault & jagged Bayer-stippled side shadows */
+        for (int16_t y = CAVE_TOP_Y + 2; y < CAVE_BOT_Y - 2; y++) {
+            int16_t dy_top = (int16_t)(y - CAVE_TOP_Y);
+            int16_t dy_bot = (int16_t)(CAVE_BOT_Y - y);
+            uint32_t seg = (uint32_t)y / 5U;
 
-        for (int16_t x = 3; x < (int16_t)depth_l; x++) {
-            int16_t edge_dist = (int16_t)((int16_t)depth_l - x);
-            if (edge_dist <= 2) {
-                if ((((x + y) & 1) == 0) && ((y & 1) == 0)) {
-                    keylog_canvas_draw_pixel(x, y, true);
+            uint32_t h_l = cave_hash(seg * 41U + 19U + (uint32_t)cave_geo_seed * 7U);
+            uint32_t depth_l = 13U + (h_l % 7U);
+            if (dy_top < 38) {
+                uint32_t d = (uint32_t)(38 - dy_top);
+                depth_l += (d * d) / 42U;
+            }
+            if (dy_bot < 26) {
+                uint32_t d = (uint32_t)(26 - dy_bot);
+                depth_l += (d * d) / 48U;
+            }
+            if (depth_l > 44U) {
+                depth_l = 44U;
+            }
+
+            uint32_t h_r = cave_hash(seg * 53U + 89U + (uint32_t)cave_geo_seed * 11U);
+            uint32_t depth_r = 13U + (h_r % 7U);
+            if (dy_top < 36) {
+                uint32_t d = (uint32_t)(36 - dy_top);
+                depth_r += (d * d) / 44U;
+            }
+            if (dy_bot < 28) {
+                uint32_t d = (uint32_t)(28 - dy_bot);
+                depth_r += (d * d) / 46U;
+            }
+            if (depth_r > 42U) {
+                depth_r = 42U;
+            }
+
+            for (int16_t x = 3; x < (int16_t)depth_l; x++) {
+                int16_t edge_dist = (int16_t)((int16_t)depth_l - x);
+                if (edge_dist <= 2) {
+                    if ((((x + y) & 1) == 0) && ((y & 1) == 0)) {
+                        keylog_canvas_draw_pixel(x, y, true);
+                    }
+                } else if (edge_dist <= 9) {
+                    if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
+                        keylog_canvas_draw_pixel(x, y, true);
+                    }
+                } else {
+                    if (((x & 1) == 0) && ((y & 1) == 0)) {
+                        keylog_canvas_draw_pixel(x, y, true);
+                    }
                 }
-            } else if (edge_dist <= 9) {
+            }
+
+            int16_t right_edge = (int16_t)(PROC_W - 1 - (int16_t)depth_r);
+            for (int16_t x = PROC_W - 4; x >= right_edge; x--) {
+                int16_t edge_dist = (int16_t)(x - right_edge);
+                if (edge_dist <= 2) {
+                    if ((((x + y) & 1) == 0) && ((y & 1) == 0)) {
+                        keylog_canvas_draw_pixel(x, y, true);
+                    }
+                } else if (edge_dist <= 9) {
+                    if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
+                        keylog_canvas_draw_pixel(x, y, true);
+                    }
+                } else {
+                    if (((x & 1) == 0) && ((y & 1) == 0)) {
+                        keylog_canvas_draw_pixel(x, y, true);
+                    }
+                }
+            }
+        }
+
+        /* 3. Recessed upper ceiling cavern shadow band */
+        for (int16_t x = 22; x < PROC_W - 22; x++) {
+            uint32_t h_c = cave_hash(((uint32_t)x >> 3) * 31U + (uint32_t)cave_geo_seed * 13U);
+            int16_t band_depth =
+                (int16_t)(8U + (h_c % 7U) + (((uint32_t)x % 17U < 6U) ? 2U : 0U));
+            for (int16_t dy = 3; dy < band_depth; dy++) {
+                int16_t y = (int16_t)(CAVE_TOP_Y + dy);
                 if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
                     keylog_canvas_draw_pixel(x, y, true);
                 }
-            } else {
-                if (((x & 1) == 0) && ((y & 1) == 0)) {
-                    keylog_canvas_draw_pixel(x, y, true);
+            }
+        }
+
+        /* 4. Distant background ghost stalactite silhouettes */
+        static const int16_t ghost_cols[2][2] = {{42, 24}, {102, 20}};
+        for (uint8_t g = 0U; g < 2U; g++) {
+            int16_t gx = ghost_cols[g][0];
+            int16_t glen = ghost_cols[g][1];
+            for (int16_t dy = 0; dy < glen; dy++) {
+                int16_t y = (int16_t)(CAVE_TOP_Y + 4 + dy);
+                int16_t hw = (int16_t)((3 * (glen - dy)) / glen);
+                for (int16_t dx = (int16_t)(-hw); dx <= hw; dx++) {
+                    int16_t px = (int16_t)(gx + dx);
+                    if (((y & 3) == 0 && (px & 3) == 0) || ((y & 3) == 2 && (px & 3) == 2)) {
+                        keylog_canvas_draw_pixel(px, y, true);
+                    }
                 }
             }
         }
 
-        int16_t right_edge = (int16_t)(PROC_W - 1 - (int16_t)depth_r);
-        for (int16_t x = PROC_W - 4; x >= right_edge; x--) {
-            int16_t edge_dist = (int16_t)(x - right_edge);
-            if (edge_dist <= 2) {
-                if ((((x + y) & 1) == 0) && ((y & 1) == 0)) {
-                    keylog_canvas_draw_pixel(x, y, true);
-                }
-            } else if (edge_dist <= 9) {
-                if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
-                    keylog_canvas_draw_pixel(x, y, true);
-                }
-            } else {
-                if (((x & 1) == 0) && ((y & 1) == 0)) {
-                    keylog_canvas_draw_pixel(x, y, true);
-                }
+        /* 5. Organic vaulted ceiling crust (static per cave_geo_seed) */
+        for (int16_t x = 1; x < PROC_W - 1; x++) {
+            int16_t depth = cave_ceil_crust(x);
+            keylog_canvas_draw_vline(x, CAVE_TOP_Y, depth, true);
+            if (depth >= 4 && (((uint32_t)x + (uint32_t)cave_geo_seed) % 7U) == 0U) {
+                keylog_canvas_draw_pixel(x, CAVE_TOP_Y + 1, false);
+            }
+            if (depth >= 7 && (((uint32_t)x + (uint32_t)cave_geo_seed * 2U) % 6U) == 0U) {
+                keylog_canvas_draw_pixel(x, CAVE_TOP_Y + 4, false);
             }
         }
+
+        /* Snapshot rendered static cavern layer (walls + shadows + ghosts + ceiling) */
+        keylog_canvas_save_rows_1bit(cave_bg_cache, CAVE_TOP_Y, CAVE_BG_ROWS);
+        cave_bg_cache_seed = cave_geo_seed;
+        cave_bg_cache_valid = true;
+    } else {
+        /* Fast blit of cached static cavern background (<10 us vs ~21k hash loops) */
+        keylog_canvas_restore_rows_1bit(cave_bg_cache, CAVE_TOP_Y, CAVE_BG_ROWS);
     }
 
-    /* 3. Recessed upper ceiling cavern shadow band */
-    for (int16_t x = 22; x < PROC_W - 22; x++) {
-        uint32_t h_c = cave_hash(((uint32_t)x >> 3) * 31U + (uint32_t)cave_geo_seed * 13U);
-        int16_t band_depth = (int16_t)(8U + (h_c % 7U) + (((uint32_t)x % 17U < 6U) ? 2U : 0U));
-        for (int16_t dy = 3; dy < band_depth; dy++) {
-            int16_t y = (int16_t)(CAVE_TOP_Y + dy);
-            if (((y & 3) == 0 && (x & 3) == 0) || ((y & 3) == 2 && (x & 3) == 2)) {
-                keylog_canvas_draw_pixel(x, y, true);
-            }
-        }
-    }
-
-    /* 4. Distant background ghost stalactite silhouettes */
-    static const int16_t ghost_cols[2][2] = {{42, 24}, {102, 20}};
-    for (uint8_t g = 0U; g < 2U; g++) {
-        int16_t gx = ghost_cols[g][0];
-        int16_t glen = ghost_cols[g][1];
-        for (int16_t dy = 0; dy < glen; dy++) {
-            int16_t y = (int16_t)(CAVE_TOP_Y + 4 + dy);
-            int16_t hw = (int16_t)((3 * (glen - dy)) / glen);
-            for (int16_t dx = (int16_t)(-hw); dx <= hw; dx++) {
-                int16_t px = (int16_t)(gx + dx);
-                if (((y & 3) == 0 && (px & 3) == 0) || ((y & 3) == 2 && (px & 3) == 2)) {
-                    keylog_canvas_draw_pixel(px, y, true);
-                }
-            }
-        }
-    }
-
-    /* 5. Damp subterranean water puddle glints along floor pockets */
+    /* 6. Damp subterranean water puddle glints (follow floor shake_y) */
     static const int16_t puddles[4][2] = {{18, 11}, {58, 13}, {96, 12}, {116, 8}};
     int16_t py = (int16_t)(CAVE_BOT_Y - 4 + sy);
     for (uint8_t i = 0U; i < 4U; i++) {
@@ -2153,21 +2183,9 @@ static void render_cave_formations_locked(void) {
     draw_text_5x7(lname, (int16_t)(bx + 3), 5, false);
     keylog_canvas_draw_hline(1, 16, PROC_W - 2, true);
 
-    /* Cave chamber (x=1..142, y=17..166) */
+    /* Cave chamber (x=1..142, y=17..166): static walls/shadows/ceiling blitted from cache */
     int8_t sy = cave_shake_y;
     draw_cave_background_locked(sy);
-
-    /* Organic vaulted ceiling crust */
-    for (int16_t x = 1; x < PROC_W - 1; x++) {
-        int16_t depth = cave_ceil_crust(x);
-        keylog_canvas_draw_vline(x, CAVE_TOP_Y, depth, true);
-        if (depth >= 4 && (((uint32_t)x + (uint32_t)cave_geo_seed) % 7U) == 0U) {
-            keylog_canvas_draw_pixel(x, CAVE_TOP_Y + 1, false);
-        }
-        if (depth >= 7 && (((uint32_t)x + (uint32_t)cave_geo_seed * 2U) % 6U) == 0U) {
-            keylog_canvas_draw_pixel(x, CAVE_TOP_Y + 4, false);
-        }
-    }
 
     /* Organic floor crust */
     for (int16_t x = 1; x < PROC_W - 1; x++) {
@@ -2392,6 +2410,7 @@ static void proc_cancel_all_timers(void) {
 #endif
 #ifdef SCREEN_ENABLE_CAVE_FORMATIONS
     k_work_cancel_delayable(&cave_tick_work);
+    cave_last_tick_ms = 0;
 #endif
 }
 
@@ -2433,9 +2452,13 @@ static void proc_sync_timers_locked(void) {
 
 #ifdef SCREEN_ENABLE_CAVE_FORMATIONS
     if (active_mode == PROC_MODE_CAVE_FORMATIONS && cave_anim_active) {
+        if (cave_last_tick_ms == 0) {
+            cave_last_tick_ms = k_uptime_get();
+        }
         k_work_schedule_for_queue(zmk_display_work_q(), &cave_tick_work, K_MSEC(CAVE_TICK_MS));
     } else {
         k_work_cancel_delayable(&cave_tick_work);
+        cave_last_tick_ms = 0;
     }
 #endif
 }
@@ -2534,12 +2557,42 @@ static void cave_tick_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
     k_mutex_lock(&proc_mutex, K_FOREVER);
     if (active_mode == PROC_MODE_CAVE_FORMATIONS && !proc_paused && cave_anim_active) {
-        cave_tick_locked();
+        int64_t now_ms = k_uptime_get();
+        uint8_t steps = 1U;
+        if (cave_last_tick_ms > 0) {
+            int64_t elapsed = now_ms - cave_last_tick_ms;
+            if (elapsed >= (int64_t)CAVE_TICK_MS) {
+                int64_t calc = elapsed / (int64_t)CAVE_TICK_MS;
+                steps = (calc > 3) ? 3U : (uint8_t)calc;
+                cave_last_tick_ms += (int64_t)steps * (int64_t)CAVE_TICK_MS;
+                if ((now_ms - cave_last_tick_ms) >= (int64_t)CAVE_TICK_MS * 3LL) {
+                    cave_last_tick_ms = now_ms;
+                }
+            } else {
+                cave_last_tick_ms = now_ms;
+            }
+        } else {
+            cave_last_tick_ms = now_ms;
+        }
+
+        for (uint8_t s = 0U; s < steps && cave_anim_active; s++) {
+            cave_tick_locked();
+        }
         proc_render_active_locked();
         if (cave_anim_active && zmk_display_is_initialized()) {
-            k_work_reschedule_for_queue(zmk_display_work_q(), &cave_tick_work,
-                                        K_MSEC(CAVE_TICK_MS));
+            int64_t spent = k_uptime_get() - cave_last_tick_ms;
+            int64_t delay = (int64_t)CAVE_TICK_MS - spent;
+            if (delay < 5) {
+                delay = 5;
+            } else if (delay > (int64_t)CAVE_TICK_MS) {
+                delay = (int64_t)CAVE_TICK_MS;
+            }
+            k_work_reschedule_for_queue(zmk_display_work_q(), &cave_tick_work, K_MSEC(delay));
+        } else {
+            cave_last_tick_ms = 0;
         }
+    } else {
+        cave_last_tick_ms = 0;
     }
     k_mutex_unlock(&proc_mutex);
 }
@@ -2627,8 +2680,16 @@ static int proc_position_listener(const zmk_event_t *eh) {
 #ifdef SCREEN_ENABLE_CAVE_FORMATIONS
         bool is_thumb = ((idx36 >= 15 && idx36 <= 17) || (idx36 >= 33 && idx36 <= 35));
         cave_on_key_locked(idx36_to_col7[idx36], is_thumb, idx36 >= 18);
-#endif
+        /* Skip duplicate full-screen redraw while cave_tick_work is already pending (~14 Hz) */
+        if (active_mode == PROC_MODE_CAVE_FORMATIONS && cave_anim_active &&
+            k_work_delayable_is_pending(&cave_tick_work)) {
+            need_redraw = false;
+        } else {
+            need_redraw = (active_canvas != NULL && active_mode < PROC_MODE_COUNT);
+        }
+#else
         need_redraw = (active_canvas != NULL && active_mode < PROC_MODE_COUNT);
+#endif
     } else {
 #ifdef SCREEN_ENABLE_HEATMAP_36
         if (heat_down[idx36] != 0U) {
