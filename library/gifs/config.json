@@ -1,0 +1,22 @@
+{
+  "_defaults": {
+    "width": 144,
+    "height": 168,
+    "frames": 16,
+    "crop_center_x": 0.47,
+    "crop_center_y": 0.30,
+    "crop_scale": 0.65,
+    "contrast": 1.35,
+    "brightness": 1.05,
+    "invert": false
+  },
+  "20260423_123154.gif": {
+    "crop_center_x": 0.47,
+    "crop_center_y": 0.30,
+    "crop_scale": 0.65,
+    "contrast": 1.35,
+    "brightness": 1.05,
+    "frames": 16,
+    "invert": true
+  }
+}

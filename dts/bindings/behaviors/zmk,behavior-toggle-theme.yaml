@@ -1,0 +1,8 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Toggle Light/Dark theme on central display typing profiles
+
+compatible: "zmk,behavior-toggle-theme"
+
+include: zero_param.yaml

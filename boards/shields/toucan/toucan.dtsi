@@ -96,6 +96,20 @@
 };
 
 / {
+    behaviors {
+        next_anim: next_anim {
+            compatible = "zmk,behavior-next-anim";
+            #binding-cells = <0>;
+            display-name = "Next Screen";
+        };
+
+        toggle_theme: behavior_toggle_theme {
+            compatible = "zmk,behavior-toggle-theme";
+            #binding-cells = <0>;
+            display-name = "Toggle Theme";
+        };
+    };
+
     input_processors {
         zip_zoom_mapper: zip_zoom_mapper {
             compatible = "zmk,input-processor-zoom";

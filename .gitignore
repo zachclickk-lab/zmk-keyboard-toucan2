@@ -1,0 +1,6 @@
+library/previews/
+local_preview/
+__pycache__/
+*.pyc
+keymap/
+*.uf2

@@ -1,0 +1,131 @@
+{
+  "active_cycle": [
+    "status",
+    "receipt",
+    "crawl",
+    "portrait",
+    "seismograph",
+    "odometer_wpm",
+    "falling_sand",
+    "heatmap_36"
+  ],
+  "catalog": {
+    "status": {
+      "type": "status",
+      "description": "Default Toucan WPM chart, split battery arcs, active layer, and BLE profile HUD (fixed stock dark theme).",
+      "toast_label": "",
+      "module": "status"
+    },
+    "baby_gif": {
+      "type": "gif",
+      "description": "Full-screen 144x168 1-bit Atkinson-dithered animated GIF (per-GIF crop/contrast/invert in library/gifs/config.json).",
+      "toast_label": "Get 'em",
+      "source": "library/gifs/20260423_123154.gif"
+    },
+    "keylog_6x8": {
+      "type": "text_label",
+      "description": "Edge-to-edge 24x21 keypress wall in 6x8 bitmap font with 3-char tokens (dynamic Light/Dark theme).",
+      "toast_label": "6x8",
+      "module": "keylog_label"
+    },
+    "keylog_8x8": {
+      "type": "text_label",
+      "description": "Edge-to-edge 18x18 keypress wall in LVGL unscii_8 font with 3-char tokens (dynamic Light/Dark theme).",
+      "toast_label": "8x8",
+      "module": "keylog_label"
+    },
+    "keylog_6x8_sym": {
+      "type": "text_label",
+      "description": "Bordered 23x20 keypress wall in 6x8 font with 1-char symbols (middle-dot, return, backspace, tab; dynamic Light/Dark theme).",
+      "toast_label": "6x8 SYM",
+      "module": "keylog_label"
+    },
+    "keylog_6x12_sym": {
+      "type": "text_label",
+      "description": "Bordered 23x13 keypress wall in condensed 6x12 font with 1-char symbols (dynamic Light/Dark theme).",
+      "toast_label": "6x12 SYM",
+      "module": "keylog_label"
+    },
+    "badges": {
+      "type": "text_canvas",
+      "description": "Inverted inline token badges (SPC, RET, BSP, etc.) with 1px hairline border and block cursor (shared 1-bit canvas).",
+      "toast_label": "BADGES",
+      "module": "keylog_canvas"
+    },
+    "recede": {
+      "type": "text_canvas",
+      "description": "Seamless vertical receding history: bottom 2 rows 6x12, mid 7 rows centered 6x8, top 11 rows centered 4x6 (shared 1-bit canvas).",
+      "toast_label": "RECEDE",
+      "module": "keylog_canvas"
+    },
+    "cad_hero": {
+      "type": "text_canvas",
+      "description": "Split CAD readout: top 23x13 symbolic key wall, bottom framed 2x-3x hero keycap plus LAST / INT / WPM metrics.",
+      "toast_label": "CAD HERO",
+      "module": "keylog_canvas"
+    },
+    "cadence": {
+      "type": "text_canvas",
+      "description": "Flight-recorder rhythm ticker with left speed bars (0-30px) and '<XXX>ms | <chunk>' rows.",
+      "toast_label": "CADENCE",
+      "module": "keylog_canvas"
+    },
+    "receipt": {
+      "type": "text_canvas",
+      "description": "22-column thermal typewriter tape; Backspace marks the previous unstruck character with a 1px strikethrough.",
+      "toast_label": "RECEIPT",
+      "module": "keylog_canvas"
+    },
+    "crawl": {
+      "type": "text_canvas",
+      "description": "Star Wars opening crawl: 3D perspective plane projection in ALL-CAPS unscii_8 with starfield and 4x4 Bayer horizon fade.",
+      "toast_label": "CRAWL",
+      "module": "keylog_canvas"
+    },
+    "dancing_baby": {
+      "type": "text_canvas",
+      "description": "80x134 162-frame PackBits RLE Dancing Baby (~121.6 KB Flash) with keypress-stepped word-wrapped lyrics (locked physical Dark Mode).",
+      "toast_label": "BABY",
+      "source": "library/gifs/dancing_baby.mp4",
+      "module": "dancing_baby"
+    },
+    "brawl": {
+      "type": "brawl",
+      "description": "Keystroke-actuated Homestar Runner vs. Strong Bad 5-frame brawl (~15.1 KB Flash) with 400ms one-shot idle reset (dynamic Light/Dark theme).",
+      "toast_label": "BRAWL",
+      "source": "library/portraits/homestar_strongbad_ref.png",
+      "module": "brawl"
+    },
+    "portrait": {
+      "type": "portrait",
+      "description": "Custom 1-bit Atkinson-dithered portrait status screen (~3.0 KB Flash) with split chest battery numbers and 5-node BT halo arc.",
+      "toast_label": "PORTRAIT",
+      "source": "library/portraits/portrait_status.png",
+      "module": "portrait"
+    },
+    "seismograph": {
+      "type": "procedural",
+      "description": "Live 1-bit scrolling keystroke seismograph (12 Hz active, auto-pauses after ~2s flat) with full layer badge and 5-dot BT indicator (Light/Dark).",
+      "toast_label": "SEISMO",
+      "module": "procedural"
+    },
+    "odometer_wpm": {
+      "type": "procedural",
+      "description": "6-digit mechanical session keystroke odometer with 3-frame roll animation + live WPM readout and 60s sparkline with Y-axis labels (Light/Dark).",
+      "toast_label": "ODOMETER",
+      "module": "procedural"
+    },
+    "falling_sand": {
+      "type": "procedural",
+      "description": "Fixed Light-mode 48x56 (3x3 px grain) falling sand cellular automaton mapped across 10 key columns; &toggle_theme triggers wind-gust clear.",
+      "toast_label": "SAND",
+      "module": "procedural"
+    },
+    "heatmap_36": {
+      "type": "procedural",
+      "description": "Stacked split 36-key Toucan 2 schematic with live key-down flash, 5-level Bayer dither heatmap, split battery badges, BT dots, and layer badge (Light/Dark).",
+      "toast_label": "HEATMAP",
+      "module": "procedural"
+    }
+  }
+}
