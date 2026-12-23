@@ -23,6 +23,12 @@ include:
     shield: toucan_left rgbled_adapter nice_view_gem
     snippet: studio-rpc-usb-uart
     cmake-args: '-DCONFIG_ZMK_STUDIO=y -DZMK_EXTRA_MODULES="${GITHUB_WORKSPACE};${GITHUB_WORKSPACE}/zmk-sentence-case"'
+  # TEMPORARY: USB BLE debug logger for XREAL Aura reconnect triage (remove once resolved)
+  - board: seeeduino_xiao_ble
+    shield: toucan_left rgbled_adapter nice_view_gem
+    snippet: zmk-usb-logging
+    cmake-args: '-DCONFIG_BT_SMP_LOG_LEVEL_DBG=y -DCONFIG_BT_KEYS_LOG_LEVEL_DBG=y -DZMK_EXTRA_MODULES="${GITHUB_WORKSPACE};${GITHUB_WORKSPACE}/zmk-sentence-case"'
+    artifact-name: toucan_left_debug
   - board: seeeduino_xiao_ble
     shield: toucan_right rgbled_adapter
   - board: seeeduino_xiao_ble
